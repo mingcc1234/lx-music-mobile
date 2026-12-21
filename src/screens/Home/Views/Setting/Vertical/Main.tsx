@@ -3,6 +3,7 @@ import { FlatList, type FlatListProps } from 'react-native'
 
 import Basic from '../settings/Basic'
 import Player from '../settings/Player'
+import Car from '../settings/Car'
 import LyricDesktop from '../settings/LyricDesktop'
 import Search from '../settings/Search'
 import List from '../settings/List'
@@ -32,6 +33,7 @@ const ListItem = memo(({
 }: { id: SettingScreenIds }) => {
   switch (id) {
     case 'player': return <Player />
+    case 'car': return <Car />
     case 'lyric_desktop': return <LyricDesktop />
     case 'search': return <Search />
     case 'list': return <List />

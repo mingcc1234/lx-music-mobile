@@ -1,0 +1,156 @@
+import { memo } from 'react'
+import { StyleSheet, TouchableOpacity, View } from 'react-native'
+import Image from '@/components/common/Image'
+import Text from '@/components/common/Text'
+import { Icon } from '@/components/common/Icon'
+import Progress, { ProgressPlain } from '@/components/player/Progress'
+import { useBufferProgress } from '@/plugins/player'
+import { useIsPlay, usePlayerMusicInfo, useProgress } from '@/store/player/hook'
+import { useSettingValue } from '@/store/setting/hook'
+import { useTheme } from '@/store/theme/hook'
+import { useWindowSize } from '@/utils/hooks'
+import { playNext, playPrev, togglePlay } from '@/core/player/player'
+import { navigations } from '@/navigation'
+import commonState from '@/store/common/state'
+import { formatMusicName } from '@/utils/tools'
+
+const handlePlayPrev = () => {
+  void playPrev()
+}
+const handlePlayNext = () => {
+  void playNext()
+}
+
+const ControlBtn = ({ icon, size, onPress, primary = false }: {
+  icon: string
+  size: number
+  onPress: () => void
+  primary?: boolean
+}) => {
+  const theme = useTheme()
+  return (
+    <TouchableOpacity
+      activeOpacity={0.5}
+      onPress={onPress}
+      style={[styles.controlBtn, {
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: primary ? theme['c-primary-alpha-800'] : 'transparent',
+      }]}
+    >
+      <Icon name={icon} rawSize={Math.round(size * (primary ? 0.46 : 0.4))} color={theme['c-button-font']} />
+    </TouchableOpacity>
+  )
+}
+
+/**
+ * 车机模式底部播放条：大尺寸封面、歌曲信息、可拖动进度条与大触控播放按钮
+ */
+export default memo(() => {
+  const musicInfo = usePlayerMusicInfo()
+  const isPlay = useIsPlay()
+  const { progress, nowPlayTimeStr, maxPlayTimeStr, maxPlayTime } = useProgress()
+  const buffered = useBufferProgress()
+  const theme = useTheme()
+  const { height: winHeight } = useWindowSize()
+  const downloadFileName = useSettingValue('download.fileName')
+  const allowProgressBarSeek = useSettingValue('common.allowProgressBarSeek')
+
+  const barHeight = Math.max(Math.min(winHeight * 0.17, 124), 84)
+  const picSize = Math.max(barHeight - 20, 56)
+  const btnSize = Math.max(Math.min(barHeight * 0.64, 82), 52)
+
+  const handleOpenDetail = () => {
+    if (!musicInfo.id) return
+    navigations.pushPlayDetailScreen(commonState.componentIds.home!)
+  }
+
+  const title = musicInfo.id
+    ? musicInfo.singer
+      ? formatMusicName(downloadFileName, musicInfo.name, musicInfo.singer)
+      : musicInfo.name
+    : ''
+
+  return (
+    <View style={{
+      ...styles.container,
+      height: barHeight,
+      backgroundColor: theme['c-content-background'],
+      borderTopColor: theme['c-border-background'],
+    }}>
+      <TouchableOpacity style={styles.picWrap} activeOpacity={0.7} onPress={handleOpenDetail}>
+        <Image url={musicInfo.pic} style={{ width: picSize, height: picSize, borderRadius: 6 }} />
+      </TouchableOpacity>
+      <View style={styles.center}>
+        <TouchableOpacity style={styles.info} activeOpacity={0.7} onPress={handleOpenDetail}>
+          <Text numberOfLines={1} size={16} color={theme['c-font']}>{title || '-'}</Text>
+          <Text numberOfLines={1} size={13} color={theme['c-font-label']} style={styles.singer}>{musicInfo.singer}</Text>
+        </TouchableOpacity>
+        <View style={styles.progressRow}>
+          <Text size={12} color={theme['c-500']}>{nowPlayTimeStr}</Text>
+          <View style={styles.progress}>
+            {
+              allowProgressBarSeek
+                ? <Progress progress={progress} duration={maxPlayTime} buffered={buffered} />
+                : <ProgressPlain progress={progress} duration={maxPlayTime} buffered={buffered} />
+            }
+          </View>
+          <Text size={12} color={theme['c-500']}>{maxPlayTimeStr}</Text>
+        </View>
+      </View>
+      <View style={styles.controls}>
+        <ControlBtn icon="prevMusic" size={btnSize * 0.86} onPress={handlePlayPrev} />
+        <ControlBtn icon={isPlay ? 'pause' : 'play'} size={btnSize} primary onPress={togglePlay} />
+        <ControlBtn icon="nextMusic" size={btnSize * 0.86} onPress={handlePlayNext} />
+      </View>
+    </View>
+  )
+})
+
+const styles = StyleSheet.create({
+  container: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    borderTopWidth: 1,
+    elevation: 10,
+  },
+  picWrap: {
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  center: {
+    flex: 1,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+  },
+  info: {
+    justifyContent: 'center',
+  },
+  singer: {
+    marginTop: 2,
+  },
+  progressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  progress: {
+    flex: 1,
+    height: 28,
+    justifyContent: 'center',
+    marginHorizontal: 8,
+  },
+  controls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingLeft: 8,
+  },
+  controlBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+})

@@ -78,6 +78,11 @@ export const storageDataPrefix = {
   dislikeList: '@dislike_list',
 
   userApi: '@user_api__',
+
+  carBuiltinSourceMap: '@car_builtin_source_map',
+  carSourceStats: '@car_source_stats',
+  carSourcePref: '@car_source_pref__',
+  carSourceToggle: '@car_toggle_source__',
 } as const
 
 // v0.x.x 版本的 data keys

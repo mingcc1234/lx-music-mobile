@@ -9,6 +9,8 @@ import initSync from './sync'
 import initCommonState from './common'
 import { initDeeplink } from './deeplink'
 import { setApiSource } from '@/core/apiSource'
+import initCar from './car'
+import initCarSources from './carSources'
 import commonActions from '@/store/common/action'
 import settingState from '@/store/setting/state'
 import { checkUpdate } from '@/core/version'
@@ -45,10 +47,13 @@ export default async() => {
   await initI18n(setting)
   bootLog('I18n inited.')
 
+  await initCarSources()
+  bootLog('Car sources inited.')
+
   await initUserApi(setting)
   bootLog('User Api inited.')
 
-  setApiSource(setting['common.apiSource'])
+  setApiSource(settingState.setting['common.apiSource'])
   bootLog('Api inited.')
 
   registerPlaybackService()
@@ -59,6 +64,9 @@ export default async() => {
   bootLog('Data inited.')
   await initCommonState(setting)
   bootLog('Common State inited.')
+
+  await initCar()
+  bootLog('Car inited.')
 
   void initSync(setting)
   bootLog('Sync inited.')

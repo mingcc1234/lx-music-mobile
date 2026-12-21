@@ -2,8 +2,10 @@ import { useEffect } from 'react'
 // import { View, StyleSheet } from 'react-native'
 import { useHorizontalMode } from '@/utils/hooks'
 
+import { useCarMode } from '@/store/car/hook'
 import Vertical from './Vertical'
 import Horizontal from './Horizontal'
+import Car from './Car'
 import PageContent from '@/components/PageContent'
 import StatusBar from '@/components/common/StatusBar'
 import { setComponentId } from '@/core/common'
@@ -11,6 +13,7 @@ import { COMPONENT_IDS } from '@/config/constant'
 
 export default ({ componentId }: { componentId: string }) => {
   const isHorizontalMode = useHorizontalMode()
+  const isCarMode = useCarMode()
 
   useEffect(() => {
     setComponentId(COMPONENT_IDS.playDetail, componentId)
@@ -21,9 +24,11 @@ export default ({ componentId }: { componentId: string }) => {
     <PageContent>
       <StatusBar />
       {
-        isHorizontalMode
-          ? <Horizontal componentId={componentId} />
-          : <Vertical componentId={componentId} />
+        isCarMode && isHorizontalMode
+          ? <Car componentId={componentId} />
+          : isHorizontalMode
+            ? <Horizontal componentId={componentId} />
+            : <Vertical componentId={componentId} />
       }
     </PageContent>
   )

@@ -9,6 +9,14 @@ import { langS2T, toNewMusicInfo, toOldMusicInfo } from '@/utils'
 import { assertApiSupport } from '@/utils/tools'
 import settingState from '@/store/setting/state'
 import { requestMsg } from '@/utils/message'
+import { isCarModeActive } from '@/core/car'
+import {
+  beginMusicUrlRequest,
+  endMusicUrlRequest,
+  recordActiveBuiltinSourceFailure,
+  rememberToggledMusicInfo,
+  trySamePlatformSourceSwitch,
+} from '@/core/carSources'
 import BackgroundTimer from 'react-native-background-timer'
 import { apis } from '@/utils/musicSdk/api-source'
 
@@ -56,7 +64,7 @@ export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.
     let timeout: null | number = BackgroundTimer.setTimeout(() => {
       timeout = null
       reject(new Error('find music timeout'))
-    }, 12_000)
+    }, isCarModeActive() ? 8_000 : 12_000)
     findMusic(searchMusicInfo).then((otherSource) => {
       if (otherSourceCache.size > 10) otherSourceCache.clear()
       const source = otherSource.map(toNewMusicInfo) as LX.Music.MusicInfoOnline[]
@@ -295,32 +303,46 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   quality: LX.Quality
   isFromCache: boolean
 }> => {
-  if (!await global.lx.apiInitPromise[0]) throw new Error('source init failed')
   // console.log(musicInfo.source)
   const targetQuality = quality ?? getPlayQuality(settingState.setting['player.playQuality'], musicInfo)
 
-  let reqPromise
-  try {
-    reqPromise = musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), targetQuality).promise
-  } catch (err: any) {
-    reqPromise = Promise.reject(err)
+  const fetchMusicUrl = async() => {
+    beginMusicUrlRequest()
+    let ready: boolean
+    try {
+      ready = await global.lx.apiInitPromise[0]
+    } finally {
+      endMusicUrlRequest()
+    }
+    if (!ready) throw new Error('source init failed')
+    return musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), targetQuality).promise as Promise<{ url: string, type: LX.Quality }>
   }
-  return reqPromise.then(({ url, type }: { url: string, type: LX.Quality }) => {
+  return fetchMusicUrl().then(({ url, type }) => {
     return { musicInfo, url, quality: type, isFromCache: false }
   }).catch(async(err: any) => {
     console.log(err)
     if (!allowToggleSource || err.message == requestMsg.tooManyRequests) throw err
+    // 当前使用的内置音源获取歌曲失败时，记录原因并自动停用
+    await recordActiveBuiltinSourceFailure(settingState.setting['common.apiSource'], err).catch(() => {})
     onToggleSource()
+    // L1：先尝试同平台切换到其它已启用的内置音源（无需跨平台搜索匹配）
+    const samePlatformSource = await trySamePlatformSourceSwitch({ musicInfo, quality, isRefresh }).catch(() => null)
+    if (samePlatformSource) return samePlatformSource
+    // L2：失败后再走原有跨平台搜索匹配换源
     // eslint-disable-next-line @typescript-eslint/promise-function-async
     return getOtherSource(musicInfo).then(otherSource => {
       // console.log('find otherSource', otherSource.length)
       if (otherSource.length) {
+        const candidates = isCarModeActive() ? otherSource.slice(0, 2) : [...otherSource]
         return getOnlineOtherSourceMusicUrl({
-          musicInfos: [...otherSource],
+          musicInfos: candidates,
           onToggleSource,
           quality,
           isRefresh,
           retryedSource: [musicInfo.source],
+        }).then((result) => {
+          void rememberToggledMusicInfo(musicInfo, result.musicInfo)
+          return result
         })
       }
       throw err

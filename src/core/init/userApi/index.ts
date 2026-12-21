@@ -1,5 +1,6 @@
 import { type InitParams, onScriptAction, sendAction, type ResponseParams, type UpdateInfoParams, type RequestParams } from '@/utils/nativeModules/userApi'
 import { log, setUserApiList, setUserApiStatus } from '@/core/userApi'
+import { isBuiltinSourceSwitching, isMusicUrlRequestPending, recoverFromSourceInitFailure } from '@/core/carSources'
 import settingState from '@/store/setting/state'
 import BackgroundTimer from 'react-native-background-timer'
 import { fetchData } from './request'
@@ -179,13 +180,18 @@ export default async(setting: LX.AppSetting) => {
         global.state_event.apiSourceUpdated(settingState.setting['common.apiSource'])
       }
     } else {
-      if (errorMessage) {
-        void tipDialog({
-          message: `${global.i18n.t('user_api__init_failed_alert', { name: info.name })}\n${errorMessage}`,
-          // selection: true,
-          btnText: global.i18n.t('ok'),
-        })
+      const handleInitFailed = async() => {
+        const recovered = await recoverFromSourceInitFailure(info.id, errorMessage).catch(() => false)
+        if (recovered || isBuiltinSourceSwitching() || isMusicUrlRequestPending()) return
+        if (errorMessage) {
+          void tipDialog({
+            message: `${global.i18n.t('user_api__init_failed_alert', { name: info.name })}\n${errorMessage}`,
+            // selection: true,
+            btnText: global.i18n.t('ok'),
+          })
+        }
       }
+      void handleInitFailed()
     }
     if (!global.lx.apiInitPromise[1]) global.lx.apiInitPromise[2](status)
   }

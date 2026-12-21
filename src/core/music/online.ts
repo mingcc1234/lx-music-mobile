@@ -5,6 +5,8 @@ import {
 } from '@/utils/data'
 import { updateListMusics } from '@/core/list'
 import settingState from '@/store/setting/state'
+import { isCarModeActive } from '@/core/car'
+import { isCached } from '@/plugins/player/utils'
 
 import {
   buildLyricInfo,
@@ -53,8 +55,15 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
   //   // return Promise.reject(new Error('该歌曲没有可播放的音频'))
   // }
   const targetQuality = quality ?? getPlayQuality(settingState.setting['player.playQuality'], musicInfo)
+  const isOfflineMode = isCarModeActive() && settingState.setting['car.offlineMode']
   const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
-  if (cachedUrl && !isRefresh) return cachedUrl
+  if (cachedUrl && !isRefresh) {
+    if (!isOfflineMode) return cachedUrl
+    try {
+      if (await isCached(cachedUrl)) return cachedUrl
+    } catch {}
+  }
+  if (isOfflineMode) throw new Error(global.i18n.t('car_offline_no_cache'))
 
   return handleGetOnlineMusicUrl({ musicInfo, quality, onToggleSource, isRefresh, allowToggleSource }).then(({ url, quality: targetQuality, musicInfo: targetMusicInfo, isFromCache }) => {
     if (targetMusicInfo.id != musicInfo.id && !isFromCache) void saveMusicUrl(targetMusicInfo, targetQuality, url)

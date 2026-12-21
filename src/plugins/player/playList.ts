@@ -4,6 +4,7 @@ import { defaultUrl } from '@/config'
 // import { action as playerAction } from '@/store/modules/player'
 import settingState from '@/store/setting/state'
 import playerState from '@/store/player/state'
+import { playWithFade } from './volumeFade'
 
 
 const list: LX.Player.Track[] = []
@@ -168,14 +169,14 @@ const handlePlayMusic = async(musicInfo: LX.Player.PlayMusic, url: string, time:
       // TODO startupAutoPlay
       // if (startupAutoPlay) store.dispatch(playerAction.playMusic())
       } else {
-        await TrackPlayer.play()
+        await playWithFade()
       }
     }
   } else {
     await TrackPlayer.pause()
     if (!isTempTrack(track.id as string)) {
       await TrackPlayer.seekTo(time)
-      await TrackPlayer.play()
+      await playWithFade()
     }
   }
 

@@ -28,6 +28,8 @@ import { checkIgnoringBatteryOptimization, checkNotificationPermission, debounce
 import { LIST_IDS } from '@/config/constant'
 import { addListMusics, removeListMusics } from '@/core/list'
 import { addDislikeInfo } from '@/core/dislikeList'
+import { isSavePlayTimeEnabled } from '@/core/car'
+import { getRememberedToggledMusicInfo } from '@/core/carSources'
 
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
 
@@ -100,6 +102,11 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
 
   // const type = getPlayType(settingState.setting['player.isPlayHighQuality'], musicInfo)
   let toggleMusicInfo = ('progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo).meta.toggleMusicInfo
+  if (!toggleMusicInfo && !('progress' in musicInfo) && musicInfo.source != 'local') {
+    // 自动换源成功后缓存的映射，下次播放优先使用已成功来源
+    toggleMusicInfo = await getRememberedToggledMusicInfo(musicInfo.id)
+    if (toggleMusicInfo) musicInfo.meta.toggleMusicInfo = toggleMusicInfo
+  }
 
   return (toggleMusicInfo ? getMusicUrl({
     musicInfo: toggleMusicInfo,
@@ -159,7 +166,7 @@ const handleRestorePlay = async(restorePlayInfo: LX.Player.SavedPlayInfo) => {
   if (!musicInfo) return
 
   setTimeout(() => {
-    global.app_event.setProgress(settingState.setting['player.isSavePlayTime'] ? restorePlayInfo.time : 0, restorePlayInfo.maxTime)
+    global.app_event.setProgress(isSavePlayTimeEnabled() ? restorePlayInfo.time : 0, restorePlayInfo.maxTime)
   })
 
   const playMusicInfo = playerState.playMusicInfo

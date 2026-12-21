@@ -5,10 +5,13 @@ import { isActive } from '@/utils/tools'
 import BackgroundTimer from 'react-native-background-timer'
 import playerState from '@/store/player/state'
 import { setNowPlayTime } from '@/core/player/progress'
+import { isCarModeActive } from '@/core/car'
+import { switchSourceForPlayError } from '@/core/carSourceSwitch'
 
 
 export default () => {
   let retryNum = 0
+  let timeoutSwitchNum = 0
   let prevTimeoutId: string | null = null
 
   let loadingTimeout: number | null = null
@@ -26,12 +29,23 @@ export default () => {
       // 如果加载超时，则尝试刷新URL
       if (prevTimeoutId == playerState.musicInfo.id) {
         prevTimeoutId = null
+        const musicInfo = playerState.playMusicInfo.musicInfo
+        if (musicInfo && timeoutSwitchNum === 0) {
+          // 刷新 URL 后仍加载超时：尝试自动切换音源，仍未成功再跳下一首
+          timeoutSwitchNum++
+          void switchSourceForPlayError(musicInfo).then((switched) => {
+            if (!switched && playerState.musicInfo.id === musicInfo.id) void playNext(true)
+          }).catch(() => {
+            if (playerState.musicInfo.id === musicInfo.id) void playNext(true)
+          })
+          return
+        }
         void playNext(true)
       } else {
         prevTimeoutId = playerState.musicInfo.id
         if (playerState.playMusicInfo.musicInfo) setMusicUrl(playerState.playMusicInfo.musicInfo, true)
       }
-    }, 25000)
+    }, isCarModeActive() ? 12000 : 25000)
   }
   const clearLoadingTimeout = () => {
     if (!loadingTimeout) return
@@ -90,7 +104,7 @@ export default () => {
     if (!playerState.musicInfo.id) return
     clearLoadingTimeout()
     if (global.lx.isPlayedStop) return
-    if (playerState.playMusicInfo.musicInfo && retryNum < 2) { // 若音频URL无效则尝试刷新2次URL
+    if (playerState.playMusicInfo.musicInfo && retryNum < (isCarModeActive() ? 3 : 2)) { // 若音频URL无效则尝试刷新URL（车机模式多一次重试）
       let musicInfo = playerState.playMusicInfo.musicInfo
       void getPosition().then((position) => {
         if (position) setNowPlayTime(position)
@@ -98,7 +112,19 @@ export default () => {
         // console.log(this.retryNum)
         if (playerState.playMusicInfo.musicInfo !== musicInfo) return
         retryNum++
-        setMusicUrl(playerState.playMusicInfo.musicInfo, true)
+        if (retryNum > 1) {
+          // 刷新 URL 后仍无法播放：尝试自动切换音源，换源失败再回退刷新 URL
+          void switchSourceForPlayError(musicInfo).then((switched) => {
+            if (switched || playerState.playMusicInfo.musicInfo !== musicInfo) return
+            setMusicUrl(musicInfo, true)
+            setStatusText(global.i18n.t('player__refresh_url'))
+          }).catch(() => {
+            if (playerState.playMusicInfo.musicInfo !== musicInfo) return
+            setMusicUrl(musicInfo, true)
+          })
+          return
+        }
+        setMusicUrl(musicInfo, true)
         setStatusText(global.i18n.t('player__refresh_url'))
       })
       return
@@ -116,6 +142,7 @@ export default () => {
 
   const handleSetPlayInfo = () => {
     retryNum = 0
+    timeoutSwitchNum = 0
     prevTimeoutId = null
     clearDelayNextTimeout()
     clearLoadingTimeout()

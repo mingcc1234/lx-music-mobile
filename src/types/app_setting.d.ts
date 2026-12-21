@@ -355,6 +355,86 @@ declare global {
        * 是否启用同步
        */
       'sync.enable': boolean
+
+      /**
+       * 车机模式（auto: 自动识别，on: 强制开启，off: 关闭）
+       */
+      'car.mode': 'auto' | 'on' | 'off'
+
+      /**
+       * 车机播放详情页歌词显示模式
+       */
+      'car.lyricMode': 'full' | 'single-line' | 'off'
+
+      /**
+       * 车机播放详情页是否保持屏幕常亮
+       */
+      'car.keepScreenOn': boolean
+
+      /**
+       * 车机模式下是否强制使用深色主题
+       */
+      'car.darkTheme': boolean
+
+      /**
+       * 车机模式下默认记住播放进度（断点续播）
+       */
+      'car.resumePlayTime': boolean
+
+      /**
+       * 车机模式下起播/切歌时音量淡入
+       */
+      'car.volumeFade': boolean
+
+      /**
+       * 车机模式下连接蓝牙时自动续播
+       */
+      'car.autoResumeOnBluetooth': boolean
+
+      /**
+       * 车机模式下断开蓝牙时自动暂停
+       */
+      'car.pauseOnBluetoothDisconnect': boolean
+
+      /**
+       * 车机模式下开机自动启动
+       */
+      'car.autoStart': boolean
+
+      /**
+       * 车机模式下手机局域网遥控
+       */
+      'car.remoteControl': boolean
+
+      /**
+       * 开启手机遥控时自动打开本机 WiFi 热点
+       */
+      'car.autoHotspot': boolean
+
+      /**
+       * 车机模式下切歌时语音播报歌名
+       */
+      'car.voiceAnnounce': boolean
+
+      /**
+       * 车机离线模式：仅播放已缓存的歌曲
+       */
+      'car.offlineMode': boolean
+
+      /**
+       * 车机驾驶专注模式：简化播放页展示，减少分心
+       */
+      'car.drivingMode': boolean
+
+      /**
+       * 播放失败时自动换源（同平台多源 + 跨平台匹配）
+       */
+      'car.autoSourceSwitch': boolean
+
+      /**
+       * 已启用的内置音源 id 列表（英文逗号分隔，顺序即同平台换源优先级）
+       */
+      'car.builtinSources': string
     }
   }
 }

@@ -79,6 +79,23 @@ const defaultSetting: LX.AppSetting = {
   'theme.hideBgDark': false,
   'theme.dynamicBg': false,
   'theme.fontShadow': false,
+
+  'car.mode': 'auto',
+  'car.lyricMode': 'full',
+  'car.keepScreenOn': true,
+  'car.darkTheme': true,
+  'car.resumePlayTime': true,
+  'car.volumeFade': true,
+  'car.autoResumeOnBluetooth': true,
+  'car.pauseOnBluetoothDisconnect': true,
+  'car.autoStart': false,
+  'car.remoteControl': false,
+  'car.autoHotspot': false,
+  'car.voiceAnnounce': false,
+  'car.offlineMode': false,
+  'car.drivingMode': false,
+  'car.autoSourceSwitch': true,
+  'car.builtinSources': 'changqing,doubao,feichangdao,fish,flower,grass,helloworld,huanyin,huibq,hyw,jiexiang,juhe,qdy,qingliang,suyin,xinghai,xinglan,yuningxi',
 }
 
 

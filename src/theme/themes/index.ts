@@ -3,6 +3,7 @@ import { getUserTheme, saveUserTheme } from '@/utils/data'
 import themes from '@/theme/themes/themes'
 import settingState from '@/store/setting/state'
 import themeState from '@/store/theme/state'
+import { isCarModeActive } from '@/core/car'
 import { isUrl } from '@/utils'
 import { privateStorageDirectoryPath } from '@/utils/fs'
 import { type ImageSourcePropType } from 'react-native'
@@ -120,6 +121,8 @@ export const getTheme = async() => {
   let themeId = settingState.setting['common.isAutoTheme'] && shouldUseDarkColors
     ? 'black'
     : settingState.setting['theme.id']
+  // 车机模式默认使用深色主题，减少夜间驾驶时的屏幕眩光
+  if (settingState.setting['car.darkTheme'] && isCarModeActive()) themeId = 'black'
   // themeId = 'naruto'
   // themeId = 'pink'
   // themeId = 'black'

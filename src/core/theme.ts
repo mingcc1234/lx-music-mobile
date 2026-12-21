@@ -18,3 +18,12 @@ export const setTheme = (id: string) => {
     applyTheme(theme)
   })
 }
+
+/**
+ * 按当前设置与车机模式重新计算并应用主题
+ */
+export const refreshTheme = async() => {
+  const theme = await getTheme()
+  if (theme.id == themeState.theme.id) return
+  applyTheme(theme)
+}
