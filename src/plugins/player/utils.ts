@@ -267,6 +267,8 @@ export const updateOptions = async(options = {
     Capability.SeekTo,
     Capability.SkipToNext,
     Capability.SkipToPrevious,
+    Capability.JumpForward,
+    Capability.JumpBackward,
   ],
 
   notificationCapabilities: [

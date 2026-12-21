@@ -97,9 +97,14 @@ declare global {
       'theme.hideBgDark': boolean
 
       /**
-       * 动态背景
+       * 播放歌曲封面毛玻璃背景
        */
       'theme.dynamicBg': boolean
+
+      /**
+       * 自定义背景图片路径
+       */
+      'theme.customBgImage': string
 
       /**
        * 字体阴影
@@ -435,6 +440,16 @@ declare global {
        * 已启用的内置音源 id 列表（英文逗号分隔，顺序即同平台换源优先级）
        */
       'car.builtinSources': string
+
+      /**
+       * 局域网分享本机安装包（手机端）
+       */
+      'car.shareApk': boolean
+
+      /**
+       * 允许手机主动推送安装包到本机（车机端）
+       */
+      'car.receiveApk': boolean
     }
   }
 }

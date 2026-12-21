@@ -9,6 +9,7 @@ import Horizontal from './Horizontal'
 import Car from './Car'
 import { navigations } from '@/navigation'
 import settingState from '@/store/setting/state'
+import { isCarBootLaunch } from '@/core/car'
 
 
 interface Props {
@@ -23,7 +24,7 @@ export default ({ componentId }: Props) => {
     setComponentId(COMPONENT_IDS.home, componentId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
 
-    if (settingState.setting['player.startupPushPlayDetailScreen']) {
+    if (settingState.setting['player.startupPushPlayDetailScreen'] || isCarBootLaunch()) {
       navigations.pushPlayDetailScreen(componentId, true)
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps

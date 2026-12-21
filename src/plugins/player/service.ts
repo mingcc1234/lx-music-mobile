@@ -7,6 +7,7 @@ import { isTempId, isEmpty } from './utils'
 import { exitApp } from '@/core/common'
 import { getCurrentTrackId } from './playList'
 import { pause, play, playNext, playPrev } from '@/core/player/player'
+import { seekBy } from '@/core/player/progress'
 
 let isInitialized = false
 
@@ -74,6 +75,16 @@ const registerPlaybackService = async() => {
 
   TrackPlayer.addEventListener(TPEvent.RemoteSeek, async({ position }) => {
     global.app_event.setProgress(position as number)
+  })
+
+  TrackPlayer.addEventListener(TPEvent.RemoteJumpForward, (data: unknown) => {
+    const interval = (data as { interval?: unknown } | null)?.interval
+    seekBy(typeof interval == 'number' ? interval : 10)
+  })
+
+  TrackPlayer.addEventListener(TPEvent.RemoteJumpBackward, (data: unknown) => {
+    const interval = (data as { interval?: unknown } | null)?.interval
+    seekBy(typeof interval == 'number' ? -interval : -10)
   })
 
   TrackPlayer.addEventListener(TPEvent.PlaybackState, async info => {

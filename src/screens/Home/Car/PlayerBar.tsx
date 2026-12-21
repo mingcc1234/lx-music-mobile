@@ -13,6 +13,7 @@ import { playNext, playPrev, togglePlay } from '@/core/player/player'
 import { navigations } from '@/navigation'
 import commonState from '@/store/common/state'
 import { formatMusicName } from '@/utils/tools'
+import PlayModeSelectBtn from '@/components/player/PlayModeSelectBtn'
 
 const handlePlayPrev = () => {
   void playPrev()
@@ -100,6 +101,7 @@ export default memo(() => {
         </View>
       </View>
       <View style={styles.controls}>
+        <PlayModeSelectBtn size={Math.max(btnSize * 0.72, 44)} iconSize={Math.round(btnSize * 0.34)} />
         <ControlBtn icon="prevMusic" size={btnSize * 0.86} onPress={handlePlayPrev} />
         <ControlBtn icon={isPlay ? 'pause' : 'play'} size={btnSize} primary onPress={togglePlay} />
         <ControlBtn icon="nextMusic" size={btnSize * 0.86} onPress={handlePlayNext} />

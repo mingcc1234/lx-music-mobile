@@ -10,6 +10,26 @@
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**"],
       "internalConsoleOptions": "neverOpen"
+    },
+    {
+      "name": "Android 一键生成 APK",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/.vscode/build-apk.js",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"],
+      "internalConsoleOptions": "neverOpen"
+    },
+    {
+      "name": "局域网分享 APK",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/.vscode/share-apk.js",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"],
+      "internalConsoleOptions": "neverOpen"
     }
   ]
 }

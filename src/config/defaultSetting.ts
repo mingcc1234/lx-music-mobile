@@ -1,5 +1,5 @@
 const defaultSetting: LX.AppSetting = {
-  version: '2.2',
+  version: '2.3',
   'common.isAutoTheme': false,
   'common.langId': null,
   'common.apiSource': '',
@@ -78,6 +78,7 @@ const defaultSetting: LX.AppSetting = {
   'theme.darkId': 'black',
   'theme.hideBgDark': false,
   'theme.dynamicBg': false,
+  'theme.customBgImage': '',
   'theme.fontShadow': false,
 
   'car.mode': 'auto',
@@ -88,7 +89,7 @@ const defaultSetting: LX.AppSetting = {
   'car.volumeFade': true,
   'car.autoResumeOnBluetooth': true,
   'car.pauseOnBluetoothDisconnect': true,
-  'car.autoStart': false,
+  'car.autoStart': true,
   'car.remoteControl': false,
   'car.autoHotspot': false,
   'car.voiceAnnounce': false,
@@ -96,6 +97,8 @@ const defaultSetting: LX.AppSetting = {
   'car.drivingMode': false,
   'car.autoSourceSwitch': true,
   'car.builtinSources': 'changqing,doubao,feichangdao,fish,flower,grass,helloworld,huanyin,huibq,hyw,jiexiang,juhe,qdy,qingliang,suyin,xinghai,xinglan,yuningxi',
+  'car.shareApk': false,
+  'car.receiveApk': false,
 }
 
 

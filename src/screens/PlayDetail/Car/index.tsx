@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect } from 'react'
 import { AppState, StyleSheet, TouchableOpacity, View } from 'react-native'
 import Image from '@/components/common/Image'
 import Text from '@/components/common/Text'
@@ -17,8 +17,7 @@ import { setComponentId } from '@/core/common'
 import { COMPONENT_IDS } from '@/config/constant'
 import { useStatusbarHeight } from '@/store/common/hook'
 import { formatMusicName } from '@/utils/tools'
-import { useI18n } from '@/lang'
-import { switchCurrentMusicSource } from '@/core/carSourceSwitch'
+import PlayModeSelectBtn from '@/components/player/PlayModeSelectBtn'
 
 const handlePlayPrev = () => {
   void playPrev()
@@ -55,8 +54,6 @@ const ControlBtn = ({ icon, size, onPress, primary = false }: {
  */
 export default memo(({ componentId }: { componentId: string }) => {
   const musicInfo = usePlayerMusicInfo()
-  const t = useI18n()
-  const [isSwitchingSource, setIsSwitchingSource] = useState(false)
   const isPlay = useIsPlay()
   const { progress, nowPlayTimeStr, maxPlayTimeStr, maxPlayTime } = useProgress()
   const buffered = useBufferProgress()
@@ -90,14 +87,6 @@ export default memo(({ componentId }: { componentId: string }) => {
 
   const handleBack = () => {
     void pop(componentId)
-  }
-
-  const handleSwitchSource = () => {
-    if (isSwitchingSource) return
-    setIsSwitchingSource(true)
-    void switchCurrentMusicSource().finally(() => {
-      setIsSwitchingSource(false)
-    })
   }
 
   const leftWidth = Math.max(Math.min(winWidth * 0.4, winHeight * 0.72), 220)
@@ -143,25 +132,11 @@ export default memo(({ componentId }: { componentId: string }) => {
           <Text size={13} color={theme['c-500']}>{maxPlayTimeStr}</Text>
         </View>
         <View style={styles.controls}>
+          <PlayModeSelectBtn size={controlSize * 0.72} iconSize={Math.round(controlSize * 0.36)} />
           <ControlBtn icon="prevMusic" size={controlSize * 0.86} onPress={handlePlayPrev} />
           <ControlBtn icon={isPlay ? 'pause' : 'play'} size={controlSize} primary onPress={togglePlay} />
           <ControlBtn icon="nextMusic" size={controlSize * 0.86} onPress={handlePlayNext} />
         </View>
-        <TouchableOpacity
-          style={{
-            ...styles.switchBtn,
-            backgroundColor: theme['c-button-background'],
-            opacity: isSwitchingSource ? 0.5 : 1,
-          }}
-          activeOpacity={0.7}
-          disabled={isSwitchingSource}
-          onPress={handleSwitchSource}
-        >
-          <Icon name="share" rawSize={22} color={theme['c-button-font']} />
-          <Text size={15} color={theme['c-button-font']} style={styles.switchText}>
-            {isSwitchingSource ? t('car_switch_source_doing') : t('car_switch_source')}
-          </Text>
-        </TouchableOpacity>
       </View>
       <View style={styles.right}>
         <Lyric />
@@ -230,18 +205,6 @@ const styles = StyleSheet.create({
   controlBtn: {
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  switchBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 12,
-    height: 64,
-    paddingHorizontal: 22,
-    borderRadius: 12,
-  },
-  switchText: {
-    marginLeft: 8,
   },
   right: {
     flex: 1,

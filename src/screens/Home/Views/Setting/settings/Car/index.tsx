@@ -12,6 +12,10 @@ import IsPauseOnBluetoothDisconnect from './IsPauseOnBluetoothDisconnect'
 import IsAutoStart from './IsAutoStart'
 import IsRemoteControl from './IsRemoteControl'
 import IsAutoHotspot from './IsAutoHotspot'
+import CarApkShare from './CarApkShare'
+import CarApkPush from './CarApkPush'
+import CarApkReceive from './CarApkReceive'
+import CarApkDownload from './CarApkDownload'
 import IsVoiceAnnounce from './IsVoiceAnnounce'
 import IsOfflineMode from './IsOfflineMode'
 import IsDrivingMode from './IsDrivingMode'
@@ -35,6 +39,10 @@ export default memo(() => {
       <IsAutoStart />
       <IsRemoteControl />
       <IsAutoHotspot />
+      <CarApkShare />
+      <CarApkPush />
+      <CarApkReceive />
+      <CarApkDownload />
       <IsVoiceAnnounce />
       <IsOfflineMode />
       <IsDrivingMode />

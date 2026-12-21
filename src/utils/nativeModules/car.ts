@@ -15,8 +15,34 @@ export interface CarInfo {
 
 export type HotspotEnableResult = 'enabled' | 'already_enabled' | 'disabled' | 'noop' | 'manual' | 'failed'
 
+export interface BluetoothMusicState {
+  connected: boolean
+  phonePlaying: boolean
+}
+
+export interface ApkShareServer {
+  ip: string
+  port: number
+  version: string
+  versionCode: number
+}
+
+export interface ApkReceivedEvent {
+  path: string
+  size: number
+}
+
 interface CarNativeModule {
   getCarInfo: () => Promise<CarInfo>
+  consumePendingBootLaunch: () => Promise<boolean>
+  getBluetoothMusicState: (ownPlaying: boolean) => Promise<BluetoothMusicState>
+  startApkShare: () => Promise<number>
+  stopApkShare: () => Promise<boolean>
+  discoverApkShareServers: () => Promise<ApkShareServer[]>
+  startApkReceive: () => Promise<number>
+  stopApkReceive: () => Promise<boolean>
+  discoverApkReceivers: () => Promise<ApkShareServer[]>
+  uploadApkToCar: (host: string, port: number) => Promise<boolean>
   setAutoStart: (enabled: boolean) => Promise<boolean>
   setHotspotEnabled: (enabled: boolean) => Promise<HotspotEnableResult>
   startRemoteControl: (port: number) => Promise<number>
@@ -35,6 +61,119 @@ export const getCarInfo = async(): Promise<CarInfo | null> => {
     return await CarModule.getCarInfo()
   } catch {
     return null
+  }
+}
+
+export const consumePendingBootLaunch = async(): Promise<boolean> => {
+  if (typeof CarModule?.consumePendingBootLaunch != 'function') return false
+  try {
+    return !!(await CarModule.consumePendingBootLaunch())
+  } catch {
+    return false
+  }
+}
+
+export const getBluetoothMusicState = async(ownPlaying: boolean): Promise<BluetoothMusicState> => {
+  if (typeof CarModule?.getBluetoothMusicState != 'function') {
+    return { connected: false, phonePlaying: false }
+  }
+  try {
+    const state = await CarModule.getBluetoothMusicState(ownPlaying)
+    return {
+      connected: !!state?.connected,
+      phonePlaying: !!state?.phonePlaying,
+    }
+  } catch {
+    return { connected: false, phonePlaying: false }
+  }
+}
+
+export const startApkShare = async(): Promise<number> => {
+  if (typeof CarModule?.startApkShare != 'function') {
+    console.warn('CarModule.startApkShare is unavailable, please reinstall the latest APK')
+    return 0
+  }
+  try {
+    return (await CarModule.startApkShare()) || 0
+  } catch (err) {
+    console.warn('startApkShare failed:', err)
+    return 0
+  }
+}
+
+export const stopApkShare = async(): Promise<void> => {
+  if (typeof CarModule?.stopApkShare != 'function') return
+  try {
+    await CarModule.stopApkShare()
+  } catch {}
+}
+
+export const startApkReceive = async(): Promise<number> => {
+  if (typeof CarModule?.startApkReceive != 'function') {
+    console.warn('CarModule.startApkReceive is unavailable, please reinstall the latest APK')
+    return 0
+  }
+  try {
+    return (await CarModule.startApkReceive()) || 0
+  } catch (err) {
+    console.warn('startApkReceive failed:', err)
+    return 0
+  }
+}
+
+export const stopApkReceive = async(): Promise<void> => {
+  if (typeof CarModule?.stopApkReceive != 'function') return
+  try {
+    await CarModule.stopApkReceive()
+  } catch {}
+}
+
+export const uploadApkToCar = async(host: string, port: number): Promise<boolean> => {
+  if (typeof CarModule?.uploadApkToCar != 'function') {
+    console.warn('CarModule.uploadApkToCar is unavailable, please reinstall the latest APK')
+    return false
+  }
+  try {
+    return !!(await CarModule.uploadApkToCar(host, port))
+  } catch (err) {
+    console.warn('uploadApkToCar failed:', err)
+    return false
+  }
+}
+
+export const discoverApkShareServers = async(): Promise<ApkShareServer[]> => {
+  if (typeof CarModule?.discoverApkShareServers != 'function') return []
+  try {
+    const list = await CarModule.discoverApkShareServers()
+    if (!Array.isArray(list)) return []
+    return list
+      .filter(item => item && typeof item.ip == 'string' && typeof item.port == 'number')
+      .map(item => ({
+        ip: item.ip,
+        port: item.port,
+        version: typeof item.version == 'string' ? item.version : '',
+        versionCode: typeof item.versionCode == 'number' ? item.versionCode : 0,
+      }))
+  } catch {
+    return []
+  }
+}
+
+export const discoverApkReceivers = async(): Promise<ApkShareServer[]> => {
+  if (typeof CarModule?.discoverApkReceivers != 'function') return []
+  try {
+    const list = await CarModule.discoverApkReceivers()
+    if (!Array.isArray(list)) return []
+    return list
+      .filter(item => item && typeof item.ip == 'string' && typeof item.port == 'number')
+      .map(item => ({
+        ip: item.ip,
+        port: item.port,
+        version: typeof item.version == 'string' ? item.version : '',
+        versionCode: typeof item.versionCode == 'number' ? item.versionCode : 0,
+      }))
+  } catch {
+    return []
   }
 }
 
@@ -112,6 +251,20 @@ export const onRemoteCommand = (handler: (command: string) => void): (() => void
   const eventListener = eventEmitter.addListener('carRemoteCommand', event => {
     const command = (event as { command?: string } | null)?.command
     if (command) handler(command)
+  })
+
+  return () => {
+    eventListener.remove()
+  }
+}
+
+export const onApkReceived = (handler: (event: ApkReceivedEvent) => void): (() => void) => {
+  const eventEmitter = createCarEventEmitter()
+  if (eventEmitter == null) return () => {}
+  const eventListener = eventEmitter.addListener('carApkReceived', event => {
+    const data = event as { path?: string, size?: number } | null
+    if (!data?.path) return
+    handler({ path: data.path, size: typeof data.size == 'number' ? data.size : 0 })
   })
 
   return () => {

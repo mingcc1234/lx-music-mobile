@@ -1,8 +1,9 @@
-import { getCarInfo, type CarInfo } from '@/utils/nativeModules/car'
+import { consumePendingBootLaunch, getCarInfo, type CarInfo } from '@/utils/nativeModules/car'
 import settingState from '@/store/setting/state'
 
 let carInfo: CarInfo | null = null
 let carEnvironmentDetected = false
+let carBootLaunch = false
 
 /**
  * 判断是否为车机环境。
@@ -19,7 +20,9 @@ export const isCarEnvironmentInfo = (info: CarInfo | null): boolean => {
 }
 
 export const initCar = async() => {
-  carInfo = await getCarInfo()
+  const [info, bootLaunch] = await Promise.all([getCarInfo(), consumePendingBootLaunch()])
+  carInfo = info
+  carBootLaunch = bootLaunch
   carEnvironmentDetected = isCarEnvironmentInfo(carInfo)
   return carEnvironmentDetected
 }
@@ -27,6 +30,11 @@ export const initCar = async() => {
 export const getCarInfoCache = () => carInfo
 
 export const isCarEnvironment = () => carEnvironmentDetected
+
+/**
+ * 本次启动是否由车机开机自启广播拉起
+ */
+export const isCarBootLaunch = () => carBootLaunch
 
 /**
  * 当前是否启用（或自动进入）车机模式

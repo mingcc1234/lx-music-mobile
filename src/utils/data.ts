@@ -10,6 +10,7 @@ import { throttle } from './common'
 const fontSizeKey = storageDataPrefix.fontSize
 const themeKey = storageDataPrefix.theme
 const playInfoStorageKey = storageDataPrefix.playInfo
+const playedListStorageKey = storageDataPrefix.playedList
 const userListKey = storageDataPrefix.userList
 const viewPrevStateKey = storageDataPrefix.viewPrevState
 const listScrollPositionKey = storageDataPrefix.listScrollPosition
@@ -436,6 +437,14 @@ export const savePlayInfo = async(playInfo: LX.Player.SavedPlayInfo) => {
 // 获取上次关闭时的当前歌曲播放信息
 export const getPlayInfo = async() => {
   return getData<LX.Player.SavedPlayInfo | null>(playInfoStorageKey)
+}
+
+export const savePlayedList = async(playedList: LX.Player.PlayMusicInfo[]) => {
+  return saveData(playedListStorageKey, playedList)
+}
+// 获取随机播放已播放列表（用于重启后继续排除已随机过的歌曲）
+export const getPlayedList = async() => {
+  return getData<LX.Player.PlayMusicInfo[] | null>(playedListStorageKey)
 }
 
 let selectedManagedFolder: string | null = ''

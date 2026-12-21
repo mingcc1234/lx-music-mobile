@@ -1,6 +1,7 @@
 import { getPlayInfo } from '@/utils/data'
 import { getListMusics } from '@/core/list'
 import { playList, play } from '@/core/player/player'
+import { isCarBootLaunch } from '@/core/car'
 
 
 export default async(setting: LX.AppSetting) => {
@@ -14,7 +15,8 @@ export default async(setting: LX.AppSetting) => {
 
   await playList(info.listId, info.index)
 
-  if (setting['player.startupAutoPlay']) setTimeout(play)
+  // 车机开机自启拉起时默认自动续播上次歌曲
+  if (setting['player.startupAutoPlay'] || isCarBootLaunch()) setTimeout(play)
 
 
   // if (!info.list || !info.list[info.index]) {

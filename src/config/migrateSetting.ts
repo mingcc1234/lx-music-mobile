@@ -1,4 +1,5 @@
 import { compareVer } from '@/utils'
+import { isCarEnvironment } from '@/core/car'
 
 export const migrateOldSetting = (setting: any): Partial<LX.AppSetting> => {
   setting = { ...setting }
@@ -55,6 +56,13 @@ export const migrateSetting = (setting: any): Partial<LX.AppSetting> => {
   if (setting.version == '2.0') setting.version = '2.1'
   if (setting.version == '2.1') {
     if (setting['player.isEnableAudioOffload']) setting['player.isEnableAudioOffload'] = false
+  }
+  if (setting.version == '2.2') {
+    setting.version = '2.3'
+    // 车机环境升级后默认开启开机自启（重启后自动打开应用、播放页并播放）
+    if ((isCarEnvironment() || setting['car.mode'] == 'on') && setting['car.autoStart'] === false) {
+      setting['car.autoStart'] = true
+    }
   }
   return setting
 }
