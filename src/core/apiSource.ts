@@ -7,7 +7,7 @@ import { destroyUserApi, setUserApi } from './userApi'
 import apiSourceInfo from '@/utils/musicSdk/api-source-info'
 
 
-export const setApiSource = (apiId: string) => {
+const resetApiInitPromise = () => {
   if (global.lx.apiInitPromise[1]) {
     global.lx.apiInitPromise[0] = new Promise(resolve => {
       global.lx.apiInitPromise[1] = false
@@ -17,6 +17,36 @@ export const setApiSource = (apiId: string) => {
       }
     })
   }
+}
+
+let probeApiId: string | null = null
+
+/**
+ * 当前正在探测的音源 id（自检时临时加载，不修改当前音源设置）
+ */
+export const getProbeApiId = () => probeApiId
+
+export const clearProbeApiId = () => {
+  probeApiId = null
+}
+
+/**
+ * 临时加载一个音源用于自检，不写入 common.apiSource 设置
+ */
+export const setApiSourceForProbe = async(apiId: string) => {
+  probeApiId = apiId
+  resetApiInitPromise()
+  try {
+    await setUserApi(apiId)
+  } catch (err) {
+    if (!global.lx.apiInitPromise[1]) global.lx.apiInitPromise[2](false)
+    throw err
+  }
+}
+
+export const setApiSource = (apiId: string) => {
+  probeApiId = null
+  resetApiInitPromise()
   if (/^user_api/.test(apiId)) {
     setUserApi(apiId).catch(err => {
       if (!global.lx.apiInitPromise[1]) global.lx.apiInitPromise[2](false)

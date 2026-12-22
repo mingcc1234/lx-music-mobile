@@ -8,7 +8,7 @@ import { getUserApiList } from '@/utils/data'
  */
 export default async() => {
   try {
-    migrateBuiltinSourceDefaults()
+    await migrateBuiltinSourceDefaults()
     const { firstApiId } = await ensureEnabledBuiltinSourcesImported()
     if (!firstApiId) return
     const current = settingState.setting['common.apiSource']

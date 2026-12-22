@@ -12,44 +12,54 @@ import { switchSourceForPlayError } from '@/core/carSourceSwitch'
 export default () => {
   let retryNum = 0
   let timeoutSwitchNum = 0
-  let prevTimeoutId: string | null = null
+  let hasRefreshedUrlOnTimeout = false
+  let handlingTimeoutSwitch = false
 
   let loadingTimeout: number | null = null
   let delayNextTimeout: number | null = null
+  const getMaxTimeoutSwitch = () => isCarModeActive() ? 3 : 2
+  const refreshUrlOnTimeout = (musicInfo: LX.Player.PlayMusic) => {
+    if (hasRefreshedUrlOnTimeout) {
+      void playNext(true)
+      return
+    }
+    hasRefreshedUrlOnTimeout = true
+    setMusicUrl(musicInfo, true)
+    setStatusText(global.i18n.t('player__refresh_url'))
+  }
   const startLoadingTimeout = () => {
     // console.log('start load timeout')
     clearLoadingTimeout()
     loadingTimeout = BackgroundTimer.setTimeout(() => {
-      // if (global.lx.isPlayedStop) {
-      //   prevTimeoutId = null
-      //   setStatusText('')
-      //   return
-      // }
-
-      // 如果加载超时，则尝试刷新URL
-      if (prevTimeoutId == playerState.musicInfo.id) {
-        prevTimeoutId = null
-        const musicInfo = playerState.playMusicInfo.musicInfo
-        if (musicInfo && timeoutSwitchNum === 0) {
-          // 刷新 URL 后仍加载超时：尝试自动切换音源，仍未成功再跳下一首
-          timeoutSwitchNum++
-          void switchSourceForPlayError(musicInfo).then((switched) => {
-            if (!switched && playerState.musicInfo.id === musicInfo.id) void playNext(true)
-          }).catch(() => {
-            if (playerState.musicInfo.id === musicInfo.id) void playNext(true)
-          })
-          return
-        }
-        void playNext(true)
-      } else {
-        prevTimeoutId = playerState.musicInfo.id
-        if (playerState.playMusicInfo.musicInfo) setMusicUrl(playerState.playMusicInfo.musicInfo, true)
+      loadingTimeout = null
+      if (global.lx.isPlayedStop) return
+      const musicInfo = playerState.playMusicInfo.musicInfo
+      if (!musicInfo) return
+      if (handlingTimeoutSwitch) return
+      if (timeoutSwitchNum < getMaxTimeoutSwitch()) {
+        timeoutSwitchNum++
+        handlingTimeoutSwitch = true
+        setStatusText(global.i18n.t('toggle_source_try'))
+        // 加载/缓冲超时说明当前链接大概率不可用，直接尝试换源
+        void switchSourceForPlayError(musicInfo).then((switched) => {
+          handlingTimeoutSwitch = false
+          if (switched || playerState.musicInfo.id !== musicInfo.id) {
+            if (switched) hasRefreshedUrlOnTimeout = false
+            return
+          }
+          refreshUrlOnTimeout(musicInfo)
+        }).catch(() => {
+          handlingTimeoutSwitch = false
+          if (playerState.musicInfo.id !== musicInfo.id) return
+          refreshUrlOnTimeout(musicInfo)
+        })
+        return
       }
-    }, isCarModeActive() ? 12000 : 25000)
+      void playNext(true)
+    }, isCarModeActive() ? 8000 : 20000)
   }
   const clearLoadingTimeout = () => {
     if (!loadingTimeout) return
-    // console.log('clear load timeout')
     BackgroundTimer.clearTimeout(loadingTimeout)
     loadingTimeout = null
   }
@@ -88,6 +98,7 @@ export default () => {
 
   const handlePlaying = () => {
     setStatusText('')
+    hasRefreshedUrlOnTimeout = false
     clearLoadingTimeout()
   }
 
@@ -97,7 +108,10 @@ export default () => {
   }
 
   const handleWating = () => {
+    if (global.lx.isPlayedStop || !playerState.isPlay) return
     setStatusText(global.i18n.t('player__buffering'))
+    // 缓冲状态同样启动超时计时，避免长时间卡在“缓冲中”
+    if (loadingTimeout == null && !handlingTimeoutSwitch) startLoadingTimeout()
   }
 
   const handleError = () => {
@@ -143,7 +157,8 @@ export default () => {
   const handleSetPlayInfo = () => {
     retryNum = 0
     timeoutSwitchNum = 0
-    prevTimeoutId = null
+    hasRefreshedUrlOnTimeout = false
+    handlingTimeoutSwitch = false
     clearDelayNextTimeout()
     clearLoadingTimeout()
   }

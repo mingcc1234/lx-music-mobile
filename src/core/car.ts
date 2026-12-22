@@ -43,11 +43,3 @@ export const isCarModeActive = (): boolean => {
   const mode = settingState.setting['car.mode']
   return mode === 'on' || (mode === 'auto' && carEnvironmentDetected)
 }
-
-/**
- * 是否记住播放进度：普通模式读取 `player.isSavePlayTime`，车机模式默认开启（可通过 `car.resumePlayTime` 关闭）
- */
-export const isSavePlayTimeEnabled = (): boolean => {
-  return settingState.setting['player.isSavePlayTime'] ||
-    (isCarModeActive() && settingState.setting['car.resumePlayTime'])
-}

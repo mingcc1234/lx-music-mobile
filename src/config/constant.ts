@@ -81,6 +81,7 @@ export const storageDataPrefix = {
   userApi: '@user_api__',
 
   carBuiltinSourceMap: '@car_builtin_source_map',
+  carBuiltinKnownIds: '@car_builtin_known_ids',
   carSourceStats: '@car_source_stats',
   carSourcePref: '@car_source_pref__',
   carSourceToggle: '@car_toggle_source__',

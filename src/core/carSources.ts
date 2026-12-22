@@ -5,14 +5,15 @@ import settingState from '@/store/setting/state'
 import { state as userApiState } from '@/store/userApi'
 import { updateSetting } from '@/core/common'
 import { importUserApi, removeUserApi } from '@/core/userApi'
-import { setApiSource } from '@/core/apiSource'
+import { clearProbeApiId, setApiSource, setApiSourceForProbe } from '@/core/apiSource'
 import { getUserApiList, saveMusicUrl } from '@/utils/data'
 import { getData, saveData } from '@/plugins/storage'
 import { storageDataPrefix } from '@/config/constant'
-import { toOldMusicInfo } from '@/utils'
+import { toNewMusicInfo, toOldMusicInfo } from '@/utils'
 import { log as writeLog } from '@/utils/log'
 import { toast } from '@/utils/tools'
 import musicSdk from '@/utils/musicSdk'
+import { checkMusicUrlPlayable } from '@/core/music/urlCheck'
 
 export interface BuiltinSourceMeta {
   id: string
@@ -57,9 +58,17 @@ interface SourceStatsItem {
   fail: number
   lastAt: number
   lastError?: SourceFailReason
+  speedMs?: number
 }
 
 type SourceStats = Record<string, SourceStatsItem>
+
+export interface BuiltinSourceStatus {
+  slug: string
+  speedMs?: number
+  lastError?: SourceFailReason
+  usable: boolean
+}
 
 export interface SamePlatformSwitchResult {
   url: string
@@ -73,9 +82,14 @@ export interface SamePlatformSwitchResult {
 const builtinManifest = manifestJson as BuiltinManifest
 const recommendedScripts = recommendedScriptsJson as Record<string, string>
 const API_INIT_TIMEOUT = 6000
-const MAX_TRY_SOURCES = 3
+const PROBE_INIT_TIMEOUT = 10000
+const MAX_TRY_SOURCES = 5
 const TOGGLE_CACHE_TTL = 7 * 24 * 60 * 60 * 1000
 const TRY_QUALITYS_LIST = ['flac24bit', 'flac', '320k'] as const
+const PROBE_KEYWORD = '周杰伦 晴天'
+const PROBE_SEARCH_TIMEOUT = 6000
+const PROBE_URL_TIMEOUT = 6000
+const PROBE_PLATFORMS: LX.OnlineSource[] = ['wy', 'tx', 'kw', 'kg', 'mg']
 
 let extraScripts: Record<string, string> | null = null
 let mappingCache: Record<string, BuiltinSourceMapping> | null = null
@@ -83,6 +97,11 @@ let statsCache: SourceStats | null = null
 let switchQueue: Promise<unknown> = Promise.resolve()
 let switchDepth = 0
 let playRequestPending = 0
+let probeActive = false
+let abortProbe: (() => void) | null = null
+let probeDonePromise: Promise<void> = Promise.resolve()
+let resolveProbeDone: (() => void) | null = null
+let sourceSelfCheckPromise: Promise<void> | null = null
 
 export const isBuiltinSourceSwitching = () => switchDepth > 0
 export const beginMusicUrlRequest = () => {
@@ -147,13 +166,14 @@ export const setEnabledBuiltinIds = (ids: string[]) => {
   updateSetting({ 'car.builtinSources': list.join(',') })
 }
 
-export const recordSourceResult = async(slug: string, success: boolean, reason?: SourceFailReason) => {
+export const recordSourceResult = async(slug: string, success: boolean, reason?: SourceFailReason, speedMs?: number) => {
   try {
     const stats = await getStatsMap()
     const item = stats[slug] ?? { ok: 0, fail: 0, lastAt: 0 }
     if (success) {
       item.ok += 1
       delete item.lastError
+      if (speedMs != null) item.speedMs = Math.max(0, Math.round(speedMs))
     } else {
       item.fail += 1
       if (reason) item.lastError = reason
@@ -162,6 +182,78 @@ export const recordSourceResult = async(slug: string, success: boolean, reason?:
     stats[slug] = item
     await saveData(storageDataPrefix.carSourceStats, stats)
   } catch {}
+  global.state_event.carSourceStatusUpdated()
+}
+
+/**
+ * 清除指定内置音源的历史失败记录与测速结果，用于重新启用或音源脚本更新后重新评估
+ */
+const clearSourceFailure = async(slugs: string[]) => {
+  if (!slugs.length) return
+  try {
+    const stats = await getStatsMap()
+    let changed = false
+    for (const slug of slugs) {
+      const item = stats[slug]
+      if (!item) continue
+      if (item.lastError == null && item.speedMs == null) continue
+      delete item.lastError
+      delete item.speedMs
+      changed = true
+    }
+    if (!changed) return
+    await saveData(storageDataPrefix.carSourceStats, stats)
+    global.state_event.carSourceStatusUpdated()
+  } catch {}
+}
+
+/**
+ * 获取内置音源状态映射（key 为自定义源 apiId），用于界面展示速度、失败原因及排序
+ */
+export const getBuiltinSourceStatusMap = async(): Promise<Record<string, BuiltinSourceStatus>> => {
+  const mapping = await getMappingMap()
+  const stats = await getStatsMap()
+  const enabledIds = getEnabledBuiltinIds()
+  const map: Record<string, BuiltinSourceStatus> = {}
+  for (const [slug, mapped] of Object.entries(mapping)) {
+    if (!mapped?.apiId) continue
+    const stat = stats[slug]
+    map[mapped.apiId] = {
+      slug,
+      speedMs: stat?.speedMs,
+      lastError: stat?.lastError,
+      usable: enabledIds.includes(slug),
+    }
+  }
+  return map
+}
+
+/**
+ * 按可用性与已测得的音源速度从快到慢排序返回已启用内置源，最近失败过的音源排在最后但仍保留作为候选
+ */
+export const getOrderedEnabledBuiltinIds = async(): Promise<string[]> => {
+  const ids = getEnabledBuiltinIds()
+  const stats = await getStatsMap()
+  return ids
+    .map((id, index) => ({ id, index, speedMs: stats[id]?.speedMs, lastError: stats[id]?.lastError }))
+    .sort((a, b) => {
+      const aFailed = a.lastError != null
+      const bFailed = b.lastError != null
+      if (aFailed !== bFailed) return aFailed ? 1 : -1
+      if (aFailed && bFailed) return a.index - b.index
+      if (a.speedMs == null && b.speedMs == null) return a.index - b.index
+      if (a.speedMs == null) return 1
+      if (b.speedMs == null) return -1
+      return a.speedMs - b.speedMs || a.index - b.index
+    })
+    .map(item => item.id)
+}
+
+const sortEnabledBuiltinIdsBySpeed = async(): Promise<string[]> => {
+  const sorted = await getOrderedEnabledBuiltinIds()
+  const current = getEnabledBuiltinIds()
+  if (sorted.join(',') !== current.join(',')) setEnabledBuiltinIds(sorted)
+  return sorted
 }
 
 const truncateDetail = (text: string): string => text.length > 200 ? text.slice(0, 200) + '...' : text
@@ -185,7 +277,7 @@ const getFailureReasonFromError = (err: unknown): SourceFailReason => {
       at: Date.now(),
     }
   }
-  if (detail === 'empty url') return { code: 'empty_url', at: Date.now() }
+  if (detail === 'empty url' || detail === 'unplayable url') return { code: 'empty_url', at: Date.now() }
   return {
     code: 'request_failed',
     detail: detail ? truncateDetail(detail) : undefined,
@@ -213,9 +305,36 @@ const getBuiltinSlugByApiId = async(apiId: string): Promise<string> => {
 /**
  * 旧版本默认只启用 4 个推荐源，升级后默认改为启用全部内置源
  */
-export const migrateBuiltinSourceDefaults = () => {
-  if (settingState.setting['car.builtinSources'] !== 'huibq,huanyin,changqing,qingliang') return
-  setEnabledBuiltinIds(builtinManifest.sources.map(source => source.id))
+const LEGACY_DEFAULT_BUILTIN_IDS = ['huibq', 'huanyin', 'changqing', 'qingliang']
+
+/**
+ * 同步内置音源清单：
+ * - 首次运行（或从旧版 4 推荐源升级）时补齐全部内置源并清理旧的失败记录
+ * - 后续清单新增音源时自动追加到启用列表
+ */
+export const migrateBuiltinSourceDefaults = async() => {
+  const manifestIds = builtinManifest.sources.map(source => source.id)
+  let knownIds: string[] = []
+  try {
+    const rawKnown = await getData<string>(storageDataPrefix.carBuiltinKnownIds)
+    if (typeof rawKnown === 'string') knownIds = rawKnown.split(',').map(id => id.trim()).filter(Boolean)
+  } catch {}
+  const isFirstSync = knownIds.length === 0
+  const enabledIds = getEnabledBuiltinIds()
+  const isLegacyDefault = enabledIds.length > 0 && enabledIds.every(id => LEGACY_DEFAULT_BUILTIN_IDS.includes(id))
+  const missingIds = manifestIds.filter(id => !enabledIds.includes(id))
+  const addedIds = isFirstSync || isLegacyDefault
+    ? missingIds
+    : missingIds.filter(id => !knownIds.includes(id))
+  if (addedIds.length) setEnabledBuiltinIds([...enabledIds, ...addedIds])
+  if (isFirstSync) {
+    await clearSourceFailure(manifestIds)
+  } else if (addedIds.length) {
+    await clearSourceFailure(addedIds)
+  }
+  if (isFirstSync || manifestIds.some(id => !knownIds.includes(id))) {
+    await saveData(storageDataPrefix.carBuiltinKnownIds, manifestIds.join(','))
+  }
 }
 
 const getPreferredSourceSlug = async(musicId: string): Promise<string> => {
@@ -259,6 +378,12 @@ export const ensureBuiltinSourceImported = async(slug: string): Promise<BuiltinI
   }
   const info = await importUserApi(script)
   await saveMappingMap({ ...(await getMappingMap()), [slug]: { apiId: info.id, version: meta.version } })
+  if (existing) {
+    // 音源脚本版本更新后，清理旧版本的失败记录并重新启用，避免被历史错误永久屏蔽
+    const enabledIds = getEnabledBuiltinIds()
+    if (!enabledIds.includes(slug)) setEnabledBuiltinIds([...enabledIds, slug])
+    await clearSourceFailure([slug])
+  }
   if (existing && settingState.setting['common.apiSource'] === existing.id) {
     // 旧脚本被移除且正在使用，先将当前音源指向新脚本 id，由调用方/启动流程负责加载
     updateSetting({ 'common.apiSource': info.id })
@@ -329,6 +454,339 @@ export const activateBuiltinSource = async(slug: string): Promise<{ apiId: strin
   }
 }
 
+interface SelfCheckResult {
+  slug: string
+  apiId: string
+  ok: boolean
+  aborted?: boolean
+  phase?: 'import' | 'init' | 'url'
+  urlTested?: boolean
+  speedMs?: number
+  reason?: SourceFailReason
+}
+
+interface ProbeControl {
+  abortPromise: Promise<never>
+  isAborted: () => boolean
+}
+
+const probeSongCache: Partial<Record<LX.OnlineSource, LX.Music.MusicInfoOnline | null>> = {}
+
+const loadProbeSongs = async(): Promise<void> => {
+  await Promise.all(PROBE_PLATFORMS.map(async(platform) => {
+    if (platform in probeSongCache) return
+    try {
+      const musicSearch = (musicSdk[platform] as unknown as {
+        musicSearch?: { search: (str: string, page: number, limit: number) => Promise<{ list?: any[] }> }
+      }).musicSearch
+      if (!musicSearch) {
+        probeSongCache[platform] = null
+        return
+      }
+      const result = await Promise.race([
+        musicSearch.search(PROBE_KEYWORD, 1, 1),
+        sleep(PROBE_SEARCH_TIMEOUT).then(() => null),
+      ])
+      const item = result?.list?.[0]
+      if (!item) {
+        probeSongCache[platform] = null
+        return
+      }
+      const musicInfo = toNewMusicInfo(item) as LX.Music.MusicInfoOnline
+      if (!musicInfo.meta?._qualitys || !Object.keys(musicInfo.meta._qualitys).length) {
+        probeSongCache[platform] = null
+        return
+      }
+      probeSongCache[platform] = musicInfo
+    } catch {
+      probeSongCache[platform] = null
+    }
+  }))
+}
+
+const getProbeTargets = (qualityList: LX.QualityList) => {
+  const targets: Array<{ platform: LX.OnlineSource, musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality }> = []
+  for (const platform of PROBE_PLATFORMS) {
+    if (!qualityList[platform]) continue
+    const musicInfo = probeSongCache[platform]
+    if (!musicInfo) continue
+    const supported = qualityList[platform] ?? []
+    const songQualitys = musicInfo.meta._qualitys
+    const quality = (['128k', '320k', 'flac', 'flac24bit'] as LX.Quality[])
+      .find(q => supported.includes(q) && songQualitys[q])
+    if (quality) targets.push({ platform, musicInfo, quality })
+    if (targets.length >= 2) break
+  }
+  return targets
+}
+
+const beginProbeState = (): ProbeControl => {
+  probeActive = true
+  probeDonePromise = new Promise(resolve => {
+    resolveProbeDone = resolve
+  })
+  let aborted = false
+  let abortReject: ((err: Error) => void) | null = null
+  const abortPromise = new Promise<never>((resolve, reject) => {
+    void resolve
+    abortReject = reject
+  })
+  abortProbe = () => {
+    aborted = true
+    abortReject?.(new Error('probe aborted'))
+  }
+  return {
+    abortPromise,
+    isAborted: () => aborted,
+  }
+}
+
+const endProbeState = () => {
+  probeActive = false
+  abortProbe = null
+  const resolve = resolveProbeDone
+  resolveProbeDone = null
+  resolve?.()
+}
+
+/**
+ * 有播放取 URL 请求时，立即中止当前音源探测并等待恢复原音源，避免播放误用探测中的音源
+ */
+export const waitForSourceProbeIdle = async(): Promise<void> => {
+  if (!probeActive) return
+  if (abortProbe) {
+    const abort = abortProbe
+    abortProbe = null
+    abort()
+  }
+  await probeDonePromise
+}
+
+const enqueueSwitchTask = async<T>(task: () => Promise<T>): Promise<T> => {
+  const run = switchQueue.then(task)
+  switchQueue = run.catch(() => null)
+  return await run
+}
+
+const probeBuiltinSource = async(slug: string, restoreApiId: string, control: ProbeControl): Promise<SelfCheckResult> => {
+  let apiId = ''
+  try {
+    const imported = await ensureBuiltinSourceImported(slug)
+    if (!imported) {
+      return { slug, apiId: '', ok: false, phase: 'import', reason: { code: 'import_failed', at: Date.now() } }
+    }
+    apiId = imported.apiId
+    if (control.isAborted()) return { slug, apiId, ok: false, aborted: true }
+    const startedAt = Date.now()
+    try {
+      await setApiSourceForProbe(apiId)
+    } catch (err) {
+      return {
+        slug,
+        apiId,
+        ok: false,
+        phase: 'init',
+        reason: { code: 'init_failed', detail: truncateDetail(getErrorDetail(err)), at: Date.now() },
+      }
+    }
+    const initResult = await Promise.race([
+      global.lx.apiInitPromise[0],
+      control.abortPromise,
+      sleep(PROBE_INIT_TIMEOUT).then(() => false),
+    ]).catch(() => false)
+    if (control.isAborted()) return { slug, apiId, ok: false, aborted: true }
+    if (!initResult) {
+      const message = userApiState.status.message
+      const detail = message && message !== 'initing' ? message : ''
+      return {
+        slug,
+        apiId,
+        ok: false,
+        phase: 'init',
+        reason: {
+          code: detail ? 'init_failed' : 'init_timeout',
+          detail: detail ? truncateDetail(detail) : undefined,
+          at: Date.now(),
+        },
+      }
+    }
+    const targets = getProbeTargets(global.lx.qualityList)
+    if (!targets.length) return { slug, apiId, ok: true, urlTested: false }
+    let lastReason: SourceFailReason | null = null
+    for (const target of targets) {
+      const api = global.lx.apis[target.platform] as unknown as {
+        getMusicUrl?: (songInfo: unknown, type: LX.Quality) => { promise: Promise<{ url?: string }> }
+      } | undefined
+      if (!api?.getMusicUrl) continue
+      try {
+        const response = await Promise.race([
+          api.getMusicUrl(toOldMusicInfo(target.musicInfo), target.quality).promise,
+          control.abortPromise,
+          sleep(PROBE_URL_TIMEOUT).then(() => { throw new Error('probe timeout') }),
+        ])
+        if (control.isAborted()) return { slug, apiId, ok: false, aborted: true }
+        if (!response?.url) throw new Error('empty url')
+        return { slug, apiId, ok: true, urlTested: true, speedMs: Date.now() - startedAt }
+      } catch (err) {
+        if (control.isAborted()) return { slug, apiId, ok: false, aborted: true }
+        lastReason = getFailureReasonFromError(err)
+      }
+    }
+    if (!lastReason) return { slug, apiId, ok: true, urlTested: false }
+    return { slug, apiId, ok: false, phase: 'url', urlTested: true, reason: lastReason }
+  } catch (err) {
+    return {
+      slug,
+      apiId,
+      ok: false,
+      phase: 'init',
+      reason: { code: 'init_failed', detail: truncateDetail(getErrorDetail(err)), at: Date.now() },
+    }
+  } finally {
+    clearProbeApiId()
+    try {
+      if (restoreApiId) {
+        setApiSource(restoreApiId)
+        await Promise.race([global.lx.apiInitPromise[0], sleep(API_INIT_TIMEOUT).then(() => false)])
+      }
+    } catch {}
+    endProbeState()
+  }
+}
+
+const chooseRestoreApiId = async(): Promise<string | null> => {
+  const candidates = await getOrderedEnabledBuiltinIds()
+  for (const slug of candidates) {
+    const imported = await ensureBuiltinSourceImported(slug)
+    if (imported) return imported.apiId
+  }
+  return null
+}
+
+/**
+ * 启动后自检已启用的内置音源：逐个探测初始化与取链，停用不可用音源，并按速度排序
+ */
+export const startBuiltinSourceSelfCheck = async(): Promise<void> => {
+  if (sourceSelfCheckPromise) return sourceSelfCheckPromise
+  const run = (async() => {
+    const enabledIds = getEnabledBuiltinIds()
+    if (!enabledIds.length) return
+    writeLog.info(`[carSources] 开始自检内置音源，共 ${enabledIds.length} 个`)
+    await loadProbeSongs()
+    let restoreApiId = settingState.setting['common.apiSource']
+    if (!restoreApiId) {
+      const imported = await ensureBuiltinSourceImported(enabledIds[0])
+      if (imported) {
+        // eslint-disable-next-line require-atomic-updates
+        restoreApiId = imported.apiId
+        setApiSource(restoreApiId)
+      }
+    }
+    const checkedSlugs = new Set<string>()
+    const retriedSlugs = new Set<string>()
+    const queue = [...enabledIds]
+    while (queue.length) {
+      const slug = queue.shift()!
+      if (checkedSlugs.has(slug)) continue
+      if (!getEnabledBuiltinIds().includes(slug)) continue
+      while (isMusicUrlRequestPending() || isBuiltinSourceSwitching() || !global.lx.apiInitPromise[1]) {
+        await sleep(100)
+      }
+      // 同步进入探测状态，避免与播放取 URL 请求产生竞态
+      const control = beginProbeState()
+      let result: SelfCheckResult
+      try {
+        result = await enqueueSwitchTask(async() => {
+          switchDepth++
+          try {
+            return await probeBuiltinSource(slug, restoreApiId, control)
+          } finally {
+            // eslint-disable-next-line require-atomic-updates
+            switchDepth--
+          }
+        })
+      } catch (err) {
+        endProbeState()
+        result = {
+          slug,
+          apiId: '',
+          ok: false,
+          phase: 'init',
+          reason: { code: 'init_failed', detail: truncateDetail(getErrorDetail(err)), at: Date.now() },
+        }
+      }
+      if (result.aborted) {
+        if (!retriedSlugs.has(slug)) {
+          retriedSlugs.add(slug)
+          queue.push(slug)
+        }
+        continue
+      }
+      checkedSlugs.add(slug)
+      if (result.ok) {
+        await recordSourceResult(slug, true, undefined, result.urlTested ? result.speedMs : undefined)
+        continue
+      }
+      if (result.phase === 'url') {
+        // 自检取链失败可能由探测歌曲版权限制或临时波动引起，不据此停用音源，待实际播放失败时再记录
+        const name = builtinManifest.sources.find(source => source.id === slug)?.name ?? slug
+        const reason = result.reason
+        writeLog.info(`[carSources] 音源自检取链失败（保持启用）：${name}(${slug})，原因：${reason?.code ?? 'request_failed'}${reason?.detail ? ` - ${reason.detail}` : ''}`)
+        continue
+      }
+      await stopBuiltinSource(slug, result.reason ?? { code: 'init_failed', at: Date.now() })
+      if (result.apiId && result.apiId === restoreApiId) {
+        const nextRestoreApiId = await chooseRestoreApiId()
+        if (nextRestoreApiId && nextRestoreApiId !== restoreApiId) {
+          restoreApiId = nextRestoreApiId
+          setApiSource(restoreApiId)
+        }
+      }
+    }
+    const sorted = await sortEnabledBuiltinIdsBySpeed()
+    const currentApiId = settingState.setting['common.apiSource']
+    const currentSlug = await getBuiltinSlugByApiId(currentApiId)
+    let targetSlug: string | null = null
+    if (currentSlug) {
+      if (!sorted.includes(currentSlug)) targetSlug = sorted[0] ?? null
+      else if (sorted[0] && sorted[0] !== currentSlug) targetSlug = sorted[0]
+    } else if (!currentApiId) {
+      targetSlug = sorted[0] ?? null
+    }
+    if (targetSlug) {
+      const candidates = [targetSlug, ...sorted.filter(slug => slug !== targetSlug)]
+      for (const slug of candidates) {
+        if (!getEnabledBuiltinIds().includes(slug)) continue
+        const activation = await activateBuiltinSource(slug)
+        if (activation.ok) {
+          const name = builtinManifest.sources.find(source => source.id === slug)?.name ?? slug
+          writeLog.info(`[carSources] 音源自检完成，当前使用：${name}(${slug})`)
+          break
+        }
+        await stopBuiltinSource(slug, activation.reason ?? { code: 'init_failed', at: Date.now() })
+      }
+    }
+    const finalOrder = await getOrderedEnabledBuiltinIds()
+    writeLog.info(`[carSources] 音源自检完成：可用 ${finalOrder.length}/${enabledIds.length}，速度顺序：${finalOrder.join(',')}`)
+  })().catch((err) => {
+    console.log(err)
+  }).finally(() => {
+    sourceSelfCheckPromise = null
+  })
+  sourceSelfCheckPromise = run
+  await run
+}
+
+export const recordActiveBuiltinSourceSuccess = async(apiId: string, speedMs?: number) => {
+  try {
+    if (!apiId.startsWith('user_api')) return
+    const slug = await getBuiltinSlugByApiId(apiId)
+    if (!slug) return
+    if (!getEnabledBuiltinIds().includes(slug)) return
+    await recordSourceResult(slug, true, undefined, speedMs)
+  } catch {}
+}
+
 const resolveQuality = (musicInfo: LX.Music.MusicInfoOnline, quality?: LX.Quality): LX.Quality => {
   const playQuality = quality ?? settingState.setting['player.playQuality']
   if (TRY_QUALITYS_LIST.includes(playQuality as typeof TRY_QUALITYS_LIST[number])) {
@@ -341,58 +799,78 @@ const resolveQuality = (musicInfo: LX.Music.MusicInfoOnline, quality?: LX.Qualit
   return '128k'
 }
 
-const runSamePlatformSwitch = async({ musicInfo, quality, isRefresh }: {
+const runSamePlatformSwitch = async({ musicInfo, quality, isRefresh, manual }: {
   musicInfo: LX.Music.MusicInfoOnline
   quality?: LX.Quality
   isRefresh: boolean
+  manual: boolean
 }): Promise<SamePlatformSwitchResult | null> => {
   switchDepth++
   try {
-    return await runSamePlatformSwitchInner({ musicInfo, quality, isRefresh })
+    return await runSamePlatformSwitchInner({ musicInfo, quality, isRefresh, manual })
   } finally {
     // eslint-disable-next-line require-atomic-updates
     switchDepth--
   }
 }
 
-const runSamePlatformSwitchInner = async({ musicInfo, quality, isRefresh }: {
+const runSamePlatformSwitchInner = async({ musicInfo, quality, isRefresh, manual }: {
   musicInfo: LX.Music.MusicInfoOnline
   quality?: LX.Quality
   isRefresh: boolean
+  manual: boolean
 }): Promise<SamePlatformSwitchResult | null> => {
-  const enabledIds = getEnabledBuiltinIds()
+  const enabledIds = await getOrderedEnabledBuiltinIds()
   if (!enabledIds.length) return null
   const originalApiId = settingState.setting['common.apiSource']
-  const preferredSlug = await getPreferredSourceSlug(musicInfo.id)
-  const candidateSlugs = preferredSlug && enabledIds.includes(preferredSlug)
-    ? [preferredSlug, ...enabledIds.filter(id => id !== preferredSlug)]
-    : enabledIds
+  let candidateSlugs = enabledIds
+  if (manual) {
+    const currentSlug = await getBuiltinSlugByApiId(originalApiId)
+    const currentIndex = currentSlug ? enabledIds.indexOf(currentSlug) : -1
+    if (currentIndex > -1) {
+      // 手动换源：按速度顺序循环到当前音源的下一个
+      candidateSlugs = [...enabledIds.slice(currentIndex + 1), ...enabledIds.slice(0, currentIndex)]
+    }
+  } else {
+    const stats = await getStatsMap()
+    const hasSpeedData = enabledIds.some(id => stats[id]?.speedMs != null)
+    if (!hasSpeedData) {
+      // 尚未测速时沿用单曲偏好源优先
+      const preferredSlug = await getPreferredSourceSlug(musicInfo.id)
+      if (preferredSlug && enabledIds.includes(preferredSlug)) {
+        candidateSlugs = [preferredSlug, ...enabledIds.filter(id => id !== preferredSlug)]
+      }
+    }
+  }
   let tried = 0
   for (const slug of candidateSlugs) {
     if (tried >= MAX_TRY_SOURCES) break
     const imported = await ensureBuiltinSourceImported(slug)
     if (!imported) continue
     if (imported.apiId === settingState.setting['common.apiSource']) continue
-    tried++
+    const startedAt = Date.now()
     const activation = await activateBuiltinSource(slug)
     if (!activation.ok) {
+      tried++
       await stopBuiltinSource(slug, activation.reason ?? { code: 'init_failed', at: Date.now() })
       continue
     }
     if (!global.lx.qualityList[musicInfo.source]) {
-      await stopBuiltinSource(slug, { code: 'platform_unsupported', detail: musicInfo.source, at: Date.now() })
+      // 当前音源不支持该平台，跳过而不是停用（可能支持其它平台）
       continue
     }
     const targetQuality = resolveQuality(musicInfo, quality)
     if (!musicInfo.meta._qualitys[targetQuality]) continue
+    tried++
     try {
       const result = await musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), targetQuality).promise as { url?: string, type?: LX.Quality }
       if (!result?.url) throw new Error('empty url')
+      if (!await checkMusicUrlPlayable(result.url)) throw new Error('unplayable url')
       const finalQuality = result.type ?? targetQuality
       // 保存成功 URL，便于下次直接命中缓存
       void saveMusicUrl(musicInfo, finalQuality, result.url)
       void savePreferredSource(musicInfo.id, slug)
-      void recordSourceResult(slug, true)
+      void recordSourceResult(slug, true, undefined, Date.now() - startedAt)
       const sourceName = builtinManifest.sources.find(source => source.id === slug)?.name ?? slug
       return {
         url: result.url,
@@ -403,7 +881,10 @@ const runSamePlatformSwitchInner = async({ musicInfo, quality, isRefresh }: {
         sourceName,
       }
     } catch (err) {
-      await stopBuiltinSource(slug, getFailureReasonFromError(err))
+      const reason = getFailureReasonFromError(err)
+      await recordSourceResult(slug, false, reason)
+      const name = builtinManifest.sources.find(source => source.id === slug)?.name ?? slug
+      writeLog.info(`[carSources] 换源获取失败：${name}(${slug})，原因：${reason.code}${reason.detail ? ` - ${reason.detail}` : ''}`)
     }
   }
   if (originalApiId && originalApiId.startsWith('user_api') && originalApiId !== settingState.setting['common.apiSource']) {
@@ -413,7 +894,7 @@ const runSamePlatformSwitchInner = async({ musicInfo, quality, isRefresh }: {
       await activateRestoreApi(originalApiId)
     } else {
       // 原音源已因获取失败被停用，切到下一个已启用内置音源
-      const nextSlug = getEnabledBuiltinIds()[0]
+      const nextSlug = (await getOrderedEnabledBuiltinIds())[0]
       if (nextSlug) await activateBuiltinSource(nextSlug)
     }
   }
@@ -434,7 +915,7 @@ const createInitFailReason = (errorMessage?: string): SourceFailReason => {
  */
 export const recoverFromSourceInitFailure = async(apiId: string, errorMessage?: string): Promise<boolean> => {
   if (switchDepth > 0 || playRequestPending > 0) return false
-  if (!settingState.setting['car.autoSourceSwitch']) return false
+  if (!settingState.setting['player.autoSourceSwitch']) return false
   switchDepth++
   try {
     const run = switchQueue.then(async() => {
@@ -447,7 +928,7 @@ export const recoverFromSourceInitFailure = async(apiId: string, errorMessage?: 
       } else {
         writeLog.info(`[carSources] 音源初始化失败，尝试自动切换：${apiId}${errorMessage ? ` - ${errorMessage}` : ''}`)
       }
-      const candidates = getEnabledBuiltinIds()
+      const candidates = await getOrderedEnabledBuiltinIds()
       let tried = 0
       for (const slug of candidates) {
         if (tried >= MAX_TRY_SOURCES) break
@@ -472,14 +953,18 @@ export const recoverFromSourceInitFailure = async(apiId: string, errorMessage?: 
 }
 
 /**
- * 当前正在使用的内置音源获取歌曲失败时，记录原因并停用该音源
+ * 当前正在使用的内置音源获取歌曲失败时，记录失败原因供排序与展示，但不停用该音源
+ * （单曲取链失败不代表音源整体失效，换源时仍可作为最后备选）
  */
 export const recordActiveBuiltinSourceFailure = async(apiId: string, err: unknown) => {
   try {
     const slug = await getBuiltinSlugByApiId(apiId)
     if (!slug) return
     if (!getEnabledBuiltinIds().includes(slug)) return
-    await stopBuiltinSource(slug, getFailureReasonFromError(err))
+    const reason = getFailureReasonFromError(err)
+    await recordSourceResult(slug, false, reason)
+    const meta = builtinManifest.sources.find(source => source.id === slug)
+    writeLog.info(`[carSources] 音源获取失败：${meta?.name ?? slug}(${slug})，原因：${reason.code}${reason.detail ? ` - ${reason.detail}` : ''}`)
   } catch {}
 }
 
@@ -495,14 +980,15 @@ const activateRestoreApi = async(apiId: string) => {
 /**
  * L1 同平台多源切换：在当前平台下按优先级尝试其它已启用的内置音源
  */
-export const trySamePlatformSourceSwitch = async({ musicInfo, quality, isRefresh = true, force = false }: {
+export const trySamePlatformSourceSwitch = async({ musicInfo, quality, isRefresh = true, force = false, manual = false }: {
   musicInfo: LX.Music.MusicInfoOnline
   quality?: LX.Quality
   isRefresh?: boolean
   force?: boolean
+  manual?: boolean
 }): Promise<SamePlatformSwitchResult | null> => {
-  if (!force && !settingState.setting['car.autoSourceSwitch']) return null
-  const run = switchQueue.then(async() => runSamePlatformSwitch({ musicInfo, quality, isRefresh }))
+  if (!force && !settingState.setting['player.autoSourceSwitch']) return null
+  const run = switchQueue.then(async() => runSamePlatformSwitch({ musicInfo, quality, isRefresh, manual }))
   switchQueue = run.catch(() => null)
   return run
 }

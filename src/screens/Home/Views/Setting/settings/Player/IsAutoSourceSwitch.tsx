@@ -10,14 +10,14 @@ import CheckBoxItem from '../../components/CheckBoxItem'
 
 export default memo(() => {
   const t = useI18n()
-  const autoSourceSwitch = useSettingValue('car.autoSourceSwitch')
+  const autoSourceSwitch = useSettingValue('player.autoSourceSwitch')
   const setAutoSourceSwitch = (autoSourceSwitch: boolean) => {
-    updateSetting({ 'car.autoSourceSwitch': autoSourceSwitch })
+    updateSetting({ 'player.autoSourceSwitch': autoSourceSwitch })
   }
 
   return (
     <View style={styles.content}>
-      <CheckBoxItem check={autoSourceSwitch} label={t('setting_car_auto_source_switch')} onChange={setAutoSourceSwitch} />
+      <CheckBoxItem check={autoSourceSwitch} label={t('setting_play_auto_source_switch')} onChange={setAutoSourceSwitch} />
     </View>
   )
 })

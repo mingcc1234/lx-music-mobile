@@ -10,14 +10,14 @@ import CheckBoxItem from '../../components/CheckBoxItem'
 
 export default memo(() => {
   const t = useI18n()
-  const offlineMode = useSettingValue('car.offlineMode')
-  const setOfflineMode = (offlineMode: boolean) => {
-    updateSetting({ 'car.offlineMode': offlineMode })
+  const volumeFade = useSettingValue('player.volumeFade')
+  const setVolumeFade = (volumeFade: boolean) => {
+    updateSetting({ 'player.volumeFade': volumeFade })
   }
 
   return (
     <View style={styles.content}>
-      <CheckBoxItem check={offlineMode} label={t('setting_car_offline_mode')} onChange={setOfflineMode} />
+      <CheckBoxItem check={volumeFade} label={t('setting_play_volume_fade')} onChange={setVolumeFade} />
     </View>
   )
 })

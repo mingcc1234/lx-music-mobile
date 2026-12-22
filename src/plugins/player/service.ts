@@ -8,6 +8,13 @@ import { exitApp } from '@/core/common'
 import { getCurrentTrackId } from './playList'
 import { pause, play, playNext, playPrev } from '@/core/player/player'
 import { seekBy } from '@/core/player/progress'
+import { isPhoneMusicActive, sendPhoneMusicCommand } from '@/core/phoneMusic'
+
+const forwardRemoteCommandToPhone = (command: 'play' | 'pause' | 'toggle' | 'next' | 'prev') => {
+  if (!isPhoneMusicActive()) return false
+  void sendPhoneMusicCommand(command)
+  return true
+}
 
 let isInitialized = false
 
@@ -31,21 +38,25 @@ const registerPlaybackService = async() => {
   console.log('reg services...')
   TrackPlayer.addEventListener(TPEvent.RemotePlay, () => {
     // console.log('remote-play')
+    if (forwardRemoteCommandToPhone('play')) return
     play()
   })
 
   TrackPlayer.addEventListener(TPEvent.RemotePause, () => {
     // console.log('remote-pause')
+    if (forwardRemoteCommandToPhone('pause')) return
     void pause()
   })
 
   TrackPlayer.addEventListener(TPEvent.RemoteNext, () => {
     // console.log('remote-next')
+    if (forwardRemoteCommandToPhone('next')) return
     void playNext()
   })
 
   TrackPlayer.addEventListener(TPEvent.RemotePrevious, () => {
     // console.log('remote-previous')
+    if (forwardRemoteCommandToPhone('prev')) return
     void playPrev()
   })
 
@@ -74,15 +85,18 @@ const registerPlaybackService = async() => {
   })
 
   TrackPlayer.addEventListener(TPEvent.RemoteSeek, async({ position }) => {
+    if (isPhoneMusicActive()) return
     global.app_event.setProgress(position as number)
   })
 
   TrackPlayer.addEventListener(TPEvent.RemoteJumpForward, (data: unknown) => {
+    if (isPhoneMusicActive()) return
     const interval = (data as { interval?: unknown } | null)?.interval
     seekBy(typeof interval == 'number' ? interval : 10)
   })
 
   TrackPlayer.addEventListener(TPEvent.RemoteJumpBackward, (data: unknown) => {
+    if (isPhoneMusicActive()) return
     const interval = (data as { interval?: unknown } | null)?.interval
     seekBy(typeof interval == 'number' ? -interval : -10)
   })

@@ -7,8 +7,8 @@ import { isCarModeActive } from '@/core/car'
 import { saveMusicUrl } from '@/utils/data'
 import { toast } from '@/utils/tools'
 
-const switchMusicSource = async(musicInfo: LX.Music.MusicInfoOnline): Promise<{ url: string, name: string } | null> => {
-  const sameSourceResult = await trySamePlatformSourceSwitch({ musicInfo, isRefresh: true, force: true }).catch(() => null)
+const switchMusicSource = async(musicInfo: LX.Music.MusicInfoOnline, manual = false): Promise<{ url: string, name: string } | null> => {
+  const sameSourceResult = await trySamePlatformSourceSwitch({ musicInfo, isRefresh: true, force: true, manual }).catch(() => null)
   if (sameSourceResult) {
     return { url: sameSourceResult.url, name: sameSourceResult.sourceName }
   }
@@ -45,7 +45,7 @@ export const switchCurrentMusicSource = async(): Promise<boolean> => {
   toast(global.i18n.t('car_switch_source_doing'), 'short')
   const playTime = playerState.progress.nowPlayTime
 
-  const result = await switchMusicSource(musicInfo)
+  const result = await switchMusicSource(musicInfo, true)
   if (result) {
     if (playerState.musicInfo.id !== musicInfo.id) return false
     setResource(musicInfo, result.url, playTime)
@@ -58,14 +58,16 @@ export const switchCurrentMusicSource = async(): Promise<boolean> => {
 
 let isAutoSwitching = false
 
+export const isAutoSourceSwitching = () => isAutoSwitching
+
 /**
  * 播放失败（音频错误/加载超时）时自动换源：先同平台多源切换，再跨平台匹配换源
  */
 export const switchSourceForPlayError = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem): Promise<boolean> => {
   if (isAutoSwitching) return false
   if ('progress' in musicInfo || musicInfo.source == 'local') return false
-  if (!settingState.setting['car.autoSourceSwitch']) return false
-  if (isCarModeActive() && settingState.setting['car.offlineMode']) return false
+  if (!settingState.setting['player.autoSourceSwitch']) return false
+  if (settingState.setting['player.offlineMode']) return false
   isAutoSwitching = true
   try {
     const playTime = playerState.progress.nowPlayTime

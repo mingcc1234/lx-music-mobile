@@ -21,10 +21,20 @@ export default ({ children }: Props) => {
   const windowSize = useWindowSize()
   const pic = useBgPic()
   const customBgImage = useSettingValue('theme.customBgImage')
+  const customBgScale = useSettingValue('theme.customBgImageScale')
+  const customBgOffsetX = useSettingValue('theme.customBgImageOffsetX')
+  const customBgOffsetY = useSettingValue('theme.customBgImageOffsetY')
   const customBgUri = useMemo(() => {
     if (!customBgImage) return null
     return customBgImage.startsWith('/') ? `file://${customBgImage}` : customBgImage
   }, [customBgImage])
+  const customBgImageStyle = useMemo(() => ({
+    transform: [
+      { translateX: customBgOffsetX * windowSize.width },
+      { translateY: customBgOffsetY * windowSize.height },
+      { scale: customBgScale },
+    ],
+  }), [customBgOffsetX, customBgOffsetY, customBgScale, windowSize.width, windowSize.height])
   // const [wh, setWH] = useState<{ width: number | string, height: number | string }>({ width: '100%', height: Dimensions.get('screen').height })
 
   // 固定宽高度 防止弹窗键盘时大小改变导致背景被缩放
@@ -81,6 +91,7 @@ export default ({ children }: Props) => {
       <View style={{ flex: 1, overflow: 'hidden' }}>
         <ImageBackground
           style={{ position: 'absolute', left: 0, top: 0, height: windowSize.height, width: windowSize.width, backgroundColor: theme['c-content-background'] }}
+          imageStyle={customBgImageStyle}
           source={{ uri: customBgUri }}
           resizeMode="cover"
         >
@@ -91,7 +102,7 @@ export default ({ children }: Props) => {
         </View>
       </View>
     )
-  }, [children, customBgUri, theme, windowSize.height, windowSize.width])
+  }, [children, customBgUri, customBgImageStyle, theme, windowSize.height, windowSize.width])
 
   return (
     <>

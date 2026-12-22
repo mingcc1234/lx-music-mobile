@@ -131,12 +131,20 @@ const getLineState = (index: number, activeLine: number, visibleBefore: number, 
   return 0
 }
 
+interface Props {
+  lines?: Line[]
+  activeLine?: number
+  emptyText?: string
+}
+
 /**
- * 车机播放页歌词：支持多行、单行（当前句 + 下一句）、关闭三种模式
+ * 车机播放页歌词：支持多行、单行（当前句 + 下一句）、关闭三种模式；
+ * 可通过 props 传入外部歌词（手机蓝牙音乐）
  */
-export default memo(() => {
-  const lines = useLrcSet()
+export default memo(({ lines: customLines, activeLine: customActiveLine, emptyText }: Props = {}) => {
+  const ownLines = useLrcSet()
   const { line } = useLrcPlay()
+  const lines = customLines ?? ownLines
   const settingLyricMode = useSettingValue('car.lyricMode')
   const drivingMode = useSettingValue('car.drivingMode')
   // 驾驶专注模式下强制精简为单行歌词，减少行车时的视觉干扰
@@ -156,7 +164,11 @@ export default memo(() => {
   }
   const lyricKey = lyricKeyRef.current
 
-  const activeLine = lines.length ? (line < 0 ? 0 : Math.min(line, lines.length - 1)) : 0
+  const activeLine = lines.length
+    ? (customActiveLine != null
+        ? Math.max(0, Math.min(customActiveLine, lines.length - 1))
+        : (line < 0 ? 0 : Math.min(line, lines.length - 1)))
+    : 0
   const visibleBefore = lyricMode == 'single-line' ? 0 : FULL_BEFORE
   const visibleAfter = lyricMode == 'single-line' ? 1 : FULL_AFTER
   const from = lines.length ? Math.max(activeLine - visibleBefore - BUFFER_LINES, 0) : 0
@@ -226,7 +238,7 @@ export default memo(() => {
   if (!lines.length) {
     return (
       <View style={styles.empty}>
-        <Text size={22} color={theme['c-350']}>{t('play_detail_no_lyric')}</Text>
+        <Text size={22} color={theme['c-350']}>{emptyText ?? t('play_detail_no_lyric')}</Text>
       </View>
     )
   }

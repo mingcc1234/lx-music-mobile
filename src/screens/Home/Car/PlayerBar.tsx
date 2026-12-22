@@ -14,13 +14,9 @@ import { navigations } from '@/navigation'
 import commonState from '@/store/common/state'
 import { formatMusicName } from '@/utils/tools'
 import PlayModeSelectBtn from '@/components/player/PlayModeSelectBtn'
-
-const handlePlayPrev = () => {
-  void playPrev()
-}
-const handlePlayNext = () => {
-  void playNext()
-}
+import { usePhoneMusicPlayback } from '@/store/phoneMusic/hook'
+import { sendPhoneMusicCommand } from '@/core/phoneMusic'
+import { useI18n } from '@/lang'
 
 const ControlBtn = ({ icon, size, onPress, primary = false }: {
   icon: string
@@ -57,21 +53,56 @@ export default memo(() => {
   const { height: winHeight } = useWindowSize()
   const downloadFileName = useSettingValue('download.fileName')
   const allowProgressBarSeek = useSettingValue('common.allowProgressBarSeek')
+  const t = useI18n()
+  const phoneMusic = usePhoneMusicPlayback()
+  const isPhoneMode = phoneMusic.active
 
   const barHeight = Math.max(Math.min(winHeight * 0.17, 124), 84)
   const picSize = Math.max(barHeight - 20, 56)
   const btnSize = Math.max(Math.min(barHeight * 0.64, 82), 52)
 
   const handleOpenDetail = () => {
-    if (!musicInfo.id) return
+    if (!isPhoneMode && !musicInfo.id) return
     navigations.pushPlayDetailScreen(commonState.componentIds.home!)
   }
 
-  const title = musicInfo.id
-    ? musicInfo.singer
-      ? formatMusicName(downloadFileName, musicInfo.name, musicInfo.singer)
-      : musicInfo.name
-    : ''
+  const handleTogglePlay = () => {
+    if (isPhoneMode) {
+      void sendPhoneMusicCommand('toggle')
+      return
+    }
+    togglePlay()
+  }
+
+  const handlePlayPrev = () => {
+    if (isPhoneMode) {
+      void sendPhoneMusicCommand('prev')
+      return
+    }
+    void playPrev()
+  }
+
+  const handlePlayNext = () => {
+    if (isPhoneMode) {
+      void sendPhoneMusicCommand('next')
+      return
+    }
+    void playNext()
+  }
+
+  const title = isPhoneMode
+    ? (phoneMusic.title || t('car_phone_music_unknown_title'))
+    : (musicInfo.id
+        ? musicInfo.singer
+          ? formatMusicName(downloadFileName, musicInfo.name, musicInfo.singer)
+          : musicInfo.name
+        : '')
+  const singer = isPhoneMode ? (phoneMusic.artist || t('car_phone_music')) : musicInfo.singer
+  const isPlaying = isPhoneMode ? phoneMusic.playing : isPlay
+  const nowStr = isPhoneMode ? phoneMusic.nowPlayTimeStr : nowPlayTimeStr
+  const maxStr = isPhoneMode ? phoneMusic.maxPlayTimeStr : maxPlayTimeStr
+  const progressValue = isPhoneMode ? phoneMusic.progress : progress
+  const maxPlayTimeValue = isPhoneMode ? phoneMusic.duration : maxPlayTime
 
   return (
     <View style={{
@@ -81,29 +112,51 @@ export default memo(() => {
       borderTopColor: theme['c-border-background'],
     }}>
       <TouchableOpacity style={styles.picWrap} activeOpacity={0.7} onPress={handleOpenDetail}>
-        <Image url={musicInfo.pic} style={{ width: picSize, height: picSize, borderRadius: 6 }} />
+        {
+          isPhoneMode
+            ? (
+                <View style={[styles.phoneCover, {
+                  width: picSize,
+                  height: picSize,
+                  backgroundColor: theme['c-primary-light-900-alpha-200'],
+                }]}>
+                  <Icon name="music_time" rawSize={Math.round(picSize * 0.4)} color={theme['c-primary']} />
+                </View>
+              )
+            : <Image url={musicInfo.pic} style={{ width: picSize, height: picSize, borderRadius: 6 }} />
+        }
       </TouchableOpacity>
       <View style={styles.center}>
         <TouchableOpacity style={styles.info} activeOpacity={0.7} onPress={handleOpenDetail}>
           <Text numberOfLines={1} size={16} color={theme['c-font']}>{title || '-'}</Text>
-          <Text numberOfLines={1} size={13} color={theme['c-font-label']} style={styles.singer}>{musicInfo.singer}</Text>
+          <Text numberOfLines={1} size={13} color={theme['c-font-label']} style={styles.singer}>{singer}</Text>
         </TouchableOpacity>
         <View style={styles.progressRow}>
-          <Text size={12} color={theme['c-500']}>{nowPlayTimeStr}</Text>
+          <Text size={12} color={theme['c-500']}>{nowStr}</Text>
           <View style={styles.progress}>
             {
-              allowProgressBarSeek
-                ? <Progress progress={progress} duration={maxPlayTime} buffered={buffered} />
-                : <ProgressPlain progress={progress} duration={maxPlayTime} buffered={buffered} />
+              isPhoneMode
+                ? <ProgressPlain progress={progressValue} duration={maxPlayTimeValue} buffered={0} />
+                : allowProgressBarSeek
+                  ? <Progress progress={progress} duration={maxPlayTime} buffered={buffered} />
+                  : <ProgressPlain progress={progress} duration={maxPlayTime} buffered={buffered} />
             }
           </View>
-          <Text size={12} color={theme['c-500']}>{maxPlayTimeStr}</Text>
+          <Text size={12} color={theme['c-500']}>{maxStr}</Text>
         </View>
       </View>
       <View style={styles.controls}>
-        <PlayModeSelectBtn size={Math.max(btnSize * 0.72, 44)} iconSize={Math.round(btnSize * 0.34)} />
+        {
+          isPhoneMode
+            ? (
+                <View style={{ width: Math.max(btnSize * 0.72, 44), alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="music_time" rawSize={Math.round(btnSize * 0.34)} color={theme['c-primary']} />
+                </View>
+              )
+            : <PlayModeSelectBtn size={Math.max(btnSize * 0.72, 44)} iconSize={Math.round(btnSize * 0.34)} />
+        }
         <ControlBtn icon="prevMusic" size={btnSize * 0.86} onPress={handlePlayPrev} />
-        <ControlBtn icon={isPlay ? 'pause' : 'play'} size={btnSize} primary onPress={togglePlay} />
+        <ControlBtn icon={isPlaying ? 'pause' : 'play'} size={btnSize} primary onPress={handleTogglePlay} />
         <ControlBtn icon="nextMusic" size={btnSize * 0.86} onPress={handlePlayNext} />
       </View>
     </View>
@@ -122,6 +175,11 @@ const styles = StyleSheet.create({
   picWrap: {
     flexGrow: 0,
     flexShrink: 0,
+  },
+  phoneCover: {
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   center: {
     flex: 1,

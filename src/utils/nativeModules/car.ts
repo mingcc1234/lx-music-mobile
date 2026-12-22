@@ -13,12 +13,24 @@ export interface CarInfo {
   a2dpConnected: boolean
 }
 
-export type HotspotEnableResult = 'enabled' | 'already_enabled' | 'disabled' | 'noop' | 'manual' | 'failed'
+export type HotspotEnableResult = 'enabled' | 'already_enabled' | 'disabled' | 'noop' | 'need_permission' | 'manual' | 'failed'
+export type HotspotSettingsPage = 'write_settings' | 'hotspot_settings' | 'failed'
 
 export interface BluetoothMusicState {
   connected: boolean
   phonePlaying: boolean
+  title: string
+  artist: string
+  album: string
+  duration: number
+  position: number
+  playing: boolean
+  listenerEnabled: boolean
+  source: string
+  packageName: string
 }
+
+export type PhoneMusicCommand = 'play' | 'pause' | 'toggle' | 'next' | 'prev'
 
 export interface ApkShareServer {
   ip: string
@@ -36,6 +48,9 @@ interface CarNativeModule {
   getCarInfo: () => Promise<CarInfo>
   consumePendingBootLaunch: () => Promise<boolean>
   getBluetoothMusicState: (ownPlaying: boolean) => Promise<BluetoothMusicState>
+  sendPhoneMusicCommand: (command: PhoneMusicCommand) => Promise<boolean>
+  isPhoneMusicAccessEnabled: () => Promise<boolean>
+  openPhoneMusicAccessSettings: () => Promise<boolean>
   startApkShare: () => Promise<number>
   stopApkShare: () => Promise<boolean>
   discoverApkShareServers: () => Promise<ApkShareServer[]>
@@ -45,6 +60,7 @@ interface CarNativeModule {
   uploadApkToCar: (host: string, port: number) => Promise<boolean>
   setAutoStart: (enabled: boolean) => Promise<boolean>
   setHotspotEnabled: (enabled: boolean) => Promise<HotspotEnableResult>
+  openHotspotSettings: (requestWriteSettings: boolean) => Promise<HotspotSettingsPage>
   startRemoteControl: (port: number) => Promise<number>
   stopRemoteControl: () => Promise<boolean>
   getLocalIpAddress: () => Promise<string | null>
@@ -73,18 +89,70 @@ export const consumePendingBootLaunch = async(): Promise<boolean> => {
   }
 }
 
-export const getBluetoothMusicState = async(ownPlaying: boolean): Promise<BluetoothMusicState> => {
-  if (typeof CarModule?.getBluetoothMusicState != 'function') {
-    return { connected: false, phonePlaying: false }
+const createEmptyBluetoothMusicState = (): BluetoothMusicState => ({
+  connected: false,
+  phonePlaying: false,
+  title: '',
+  artist: '',
+  album: '',
+  duration: 0,
+  position: 0,
+  playing: false,
+  listenerEnabled: false,
+  source: '',
+  packageName: '',
+})
+
+const parseBluetoothMusicState = (state: Partial<BluetoothMusicState> | null | undefined): BluetoothMusicState => {
+  return {
+    connected: !!state?.connected,
+    phonePlaying: !!state?.phonePlaying,
+    title: typeof state?.title == 'string' ? state.title : '',
+    artist: typeof state?.artist == 'string' ? state.artist : '',
+    album: typeof state?.album == 'string' ? state.album : '',
+    duration: typeof state?.duration == 'number' ? state.duration : 0,
+    position: typeof state?.position == 'number' ? state.position : 0,
+    playing: !!state?.playing,
+    listenerEnabled: !!state?.listenerEnabled,
+    source: typeof state?.source == 'string' ? state.source : '',
+    packageName: typeof state?.packageName == 'string' ? state.packageName : '',
   }
+}
+
+export const getBluetoothMusicState = async(ownPlaying: boolean): Promise<BluetoothMusicState> => {
+  if (typeof CarModule?.getBluetoothMusicState != 'function') return createEmptyBluetoothMusicState()
   try {
     const state = await CarModule.getBluetoothMusicState(ownPlaying)
-    return {
-      connected: !!state?.connected,
-      phonePlaying: !!state?.phonePlaying,
-    }
+    return parseBluetoothMusicState(state)
   } catch {
-    return { connected: false, phonePlaying: false }
+    return createEmptyBluetoothMusicState()
+  }
+}
+
+export const sendPhoneMusicCommand = async(command: PhoneMusicCommand): Promise<boolean> => {
+  if (typeof CarModule?.sendPhoneMusicCommand != 'function') return false
+  try {
+    return !!(await CarModule.sendPhoneMusicCommand(command))
+  } catch {
+    return false
+  }
+}
+
+export const isPhoneMusicAccessEnabled = async(): Promise<boolean> => {
+  if (typeof CarModule?.isPhoneMusicAccessEnabled != 'function') return false
+  try {
+    return !!(await CarModule.isPhoneMusicAccessEnabled())
+  } catch {
+    return false
+  }
+}
+
+export const openPhoneMusicAccessSettings = async(): Promise<boolean> => {
+  if (typeof CarModule?.openPhoneMusicAccessSettings != 'function') return false
+  try {
+    return !!(await CarModule.openPhoneMusicAccessSettings())
+  } catch {
+    return false
   }
 }
 
@@ -194,6 +262,16 @@ export const setHotspotEnabled = async(enabled: boolean): Promise<HotspotEnableR
   }
 }
 
+export const openHotspotSettings = async(requestWriteSettings: boolean): Promise<HotspotSettingsPage> => {
+  if (typeof CarModule?.openHotspotSettings != 'function') return 'failed'
+  try {
+    const page = await CarModule.openHotspotSettings(requestWriteSettings)
+    return page || 'failed'
+  } catch {
+    return 'failed'
+  }
+}
+
 export const startRemoteControl = async(port: number): Promise<boolean> => {
   if (typeof CarModule?.startRemoteControl != 'function') return false
   try {
@@ -221,11 +299,13 @@ export const getLocalIpAddress = async(): Promise<string | null> => {
   }
 }
 
-export const speak = async(text: string): Promise<void> => {
-  if (typeof CarModule?.speak != 'function') return
+export const speak = async(text: string): Promise<boolean> => {
+  if (typeof CarModule?.speak != 'function') return false
   try {
-    await CarModule.speak(text)
-  } catch {}
+    return !!(await CarModule.speak(text))
+  } catch {
+    return false
+  }
 }
 
 const createCarEventEmitter = () => {
@@ -238,6 +318,18 @@ export const onA2dpStateChanged = (handler: (connected: boolean) => void): (() =
   if (eventEmitter == null) return () => {}
   const eventListener = eventEmitter.addListener('carA2dpStateChanged', event => {
     handler(!!(event as { connected?: boolean } | null)?.connected)
+  })
+
+  return () => {
+    eventListener.remove()
+  }
+}
+
+export const onPhoneMusicStateChanged = (handler: (state: BluetoothMusicState) => void): (() => void) => {
+  const eventEmitter = createCarEventEmitter()
+  if (eventEmitter == null) return () => {}
+  const eventListener = eventEmitter.addListener('carPhoneMusicStateChanged', event => {
+    handler(parseBluetoothMusicState(event as Partial<BluetoothMusicState> | null))
   })
 
   return () => {

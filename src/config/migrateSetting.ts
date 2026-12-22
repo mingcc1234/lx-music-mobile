@@ -64,5 +64,17 @@ export const migrateSetting = (setting: any): Partial<LX.AppSetting> => {
       setting['car.autoStart'] = true
     }
   }
+  if (setting.version == '2.3') {
+    setting.version = '2.4'
+    // 原车机设置中可全局使用的项迁移到播放设置
+    if (typeof setting['car.volumeFade'] == 'boolean') setting['player.volumeFade'] = setting['car.volumeFade']
+    if (typeof setting['car.voiceAnnounce'] == 'boolean') setting['player.voiceAnnounce'] = setting['car.voiceAnnounce']
+    if (typeof setting['car.offlineMode'] == 'boolean') setting['player.offlineMode'] = setting['car.offlineMode']
+    if (typeof setting['car.autoSourceSwitch'] == 'boolean') setting['player.autoSourceSwitch'] = setting['car.autoSourceSwitch']
+    // 车机模式原来默认记住播放进度，合并到全局「记住播放进度」
+    if ((isCarEnvironment() || setting['car.mode'] == 'on') && setting['car.resumePlayTime'] !== false) {
+      setting['player.isSavePlayTime'] = true
+    }
+  }
   return setting
 }

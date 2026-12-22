@@ -10,14 +10,14 @@ import CheckBoxItem from '../../components/CheckBoxItem'
 
 export default memo(() => {
   const t = useI18n()
-  const voiceAnnounce = useSettingValue('car.voiceAnnounce')
+  const voiceAnnounce = useSettingValue('player.voiceAnnounce')
   const setVoiceAnnounce = (voiceAnnounce: boolean) => {
-    updateSetting({ 'car.voiceAnnounce': voiceAnnounce })
+    updateSetting({ 'player.voiceAnnounce': voiceAnnounce })
   }
 
   return (
     <View style={styles.content}>
-      <CheckBoxItem check={voiceAnnounce} label={t('setting_car_voice_announce')} onChange={setVoiceAnnounce} />
+      <CheckBoxItem check={voiceAnnounce} label={t('setting_play_voice_announce')} onChange={setVoiceAnnounce} />
     </View>
   )
 })

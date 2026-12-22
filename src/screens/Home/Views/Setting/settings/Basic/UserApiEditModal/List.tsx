@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import Text from '@/components/common/Text'
 import { View, TouchableOpacity, ScrollView } from 'react-native'
 import { confirmDialog, createStyle } from '@/utils/tools'
@@ -13,12 +13,15 @@ import { Icon } from '@/components/common/Icon'
 import settingState from '@/store/setting/state'
 import apiSourceInfo from '@/utils/musicSdk/api-source-info'
 import { setApiSource } from '@/core/apiSource'
+import type { BuiltinSourceStatus } from '@/core/carSources'
+import { formatSourceFailReason, formatSourceSpeed, sortUserApiListByStatus, useBuiltinSourceStatus } from '../useSourceStatus'
 
 const formatVersionName = (version: string) => {
   return /^\d/.test(version) ? `v${version}` : version
 }
-const ListItem = ({ item, activeId, onRemove, onChangeAllowShowUpdateAlert }: {
+const ListItem = ({ item, status, activeId, onRemove, onChangeAllowShowUpdateAlert }: {
   item: LX.UserApi.UserApiInfo
+  status?: BuiltinSourceStatus
   activeId: string
   onRemove: (id: string, name: string) => void
   onChangeAllowShowUpdateAlert: (id: string, enabled: boolean) => void
@@ -53,6 +56,18 @@ const ListItem = ({ item, activeId, onRemove, onChangeAllowShowUpdateAlert }: {
             <Text size={12} color={theme['c-font-label']}>{item.description}</Text>
           ) : null
         }
+        {
+          status?.speedMs != null ? (
+            <Text size={12} color={theme['c-font-label']}>{formatSourceSpeed(t, status.speedMs)}</Text>
+          ) : null
+        }
+        {
+          status?.lastError ? (
+            <Text size={12} color="#e5484d">
+              {t('setting_basic_source_fail', { reason: formatSourceFailReason(t, status.lastError) })}
+            </Text>
+          ) : null
+        }
         <CheckBox check={item.allowShowUpdateAlert} label={t('user_api_allow_show_update_alert')} onChange={changeAllowShowUpdateAlert} size={0.86} />
       </View>
       <View style={styles.listItemRight}>
@@ -75,6 +90,8 @@ export interface UserApiEditModalType {
 
 export default () => {
   const userApiList = useUserApiList()
+  const statusMap = useBuiltinSourceStatus()
+  const sortedUserApiList = useMemo(() => sortUserApiListByStatus(userApiList, statusMap), [userApiList, statusMap])
   const apiSource = useSettingValue('common.apiSource')
   const theme = useTheme()
   const t = useI18n()
@@ -103,12 +120,13 @@ export default () => {
     <ScrollView style={styles.scrollView} keyboardShouldPersistTaps={'always'}>
       <View onStartShouldSetResponder={() => true}>
         {
-          userApiList.length
-            ? userApiList.map((item) => {
+          sortedUserApiList.length
+            ? sortedUserApiList.map((item) => {
               return (
               <ListItem
                 key={item.id}
                 item={item}
+                status={statusMap[item.id]}
                 activeId={apiSource}
                 onRemove={handleRemove}
                 onChangeAllowShowUpdateAlert={handleChangeAllowShowUpdateAlert}

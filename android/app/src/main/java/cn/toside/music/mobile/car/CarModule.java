@@ -1,10 +1,12 @@
 package cn.toside.music.mobile.car;
 
+import android.app.NotificationManager;
 import android.bluetooth.BluetoothA2dp;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -15,14 +17,22 @@ import android.content.res.Configuration;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.AudioPlaybackConfiguration;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.net.ConnectivityManager;
+import android.net.Uri;
 import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.util.DisplayMetrics;
+import android.view.KeyEvent;
 
 import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.Promise;
@@ -64,6 +74,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 public class CarModule extends ReactContextBaseJavaModule {
   private static final String CAR_PREFS = "car_prefs";
@@ -73,17 +86,42 @@ public class CarModule extends ReactContextBaseJavaModule {
   private static final String EVENT_A2DP_STATE_CHANGED = "carA2dpStateChanged";
   private static final String EVENT_REMOTE_COMMAND = "carRemoteCommand";
   private static final String EVENT_APK_RECEIVED = "carApkReceived";
+  private static final String EVENT_PHONE_MUSIC_STATE_CHANGED = "carPhoneMusicStateChanged";
   // 车机作为蓝牙音频接收端（A2DP Sink）时的连接与播放状态广播
   private static final int PROFILE_A2DP_SINK = 11;
   private static final String ACTION_A2DP_SINK_CONNECTION_STATE_CHANGED = "android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED";
   private static final String ACTION_A2DP_SINK_PLAYING_STATE_CHANGED = "android.bluetooth.a2dp-sink.profile.action.PLAYING_STATE_CHANGED";
   private static final int A2DP_SINK_STATE_PLAYING = 10;
+  private static final long TTS_INIT_TIMEOUT = 5000;
+  private static final long TTS_RETRY_INTERVAL = 10000;
 
+  private static CarModule instance;
   private final ReactApplicationContext reactContext;
 
   private int listenerCount = 0;
   private BroadcastReceiver a2dpReceiver = null;
   private boolean a2dpSinkPlaying = false;
+  private boolean a2dpConnectedFromBroadcast = false;
+
+  private final Handler mainHandler = new Handler(Looper.getMainLooper());
+  private MediaSessionManager mediaSessionManager = null;
+  private ComponentName phoneMusicListenerComponent = null;
+  private MediaController phoneMusicController = null;
+  private MediaController.Callback phoneMusicControllerCallback = null;
+  private boolean phoneMusicSessionsListenerRegistered = false;
+  private boolean lastOwnPlaying = false;
+  private PhoneMusicListenerService.MediaMeta notificationMeta = null;
+  private final MediaSessionManager.OnActiveSessionsChangedListener phoneMusicSessionsListener = new MediaSessionManager.OnActiveSessionsChangedListener() {
+    @Override
+    public void onActiveSessionsChanged(List<MediaController> controllers) {
+      mainHandler.post(new Runnable() {
+        @Override
+        public void run() {
+          handlePhoneMusicExternalChange();
+        }
+      });
+    }
+  };
 
   private ServerSocket remoteServerSocket = null;
   private Thread remoteServerThread = null;
@@ -100,10 +138,27 @@ public class CarModule extends ReactContextBaseJavaModule {
 
   private TextToSpeech tts = null;
   private boolean ttsReady = false;
+  private boolean ttsInitializing = false;
+  private int ttsGeneration = 0;
+  private long ttsRetryAfter = 0;
+  private String pendingTtsText = null;
+  private Promise pendingTtsPromise = null;
+  private final Runnable ttsInitTimeoutRunnable = new Runnable() {
+    @Override
+    public void run() {
+      if (ttsReady) return;
+      ttsGeneration += 1;
+      ttsInitializing = false;
+      ttsRetryAfter = SystemClock.elapsedRealtime() + TTS_RETRY_INTERVAL;
+      releaseTts();
+      resolvePendingTts(false);
+    }
+  };
 
   CarModule(ReactApplicationContext reactContext) {
     super(reactContext);
     this.reactContext = reactContext;
+    instance = this;
   }
 
   @Override
@@ -114,13 +169,19 @@ public class CarModule extends ReactContextBaseJavaModule {
   @ReactMethod
   public void addListener(String eventName) {
     listenerCount += 1;
-    if (listenerCount == 1) registerA2dpReceiver();
+    if (listenerCount == 1) {
+      registerA2dpReceiver();
+      startPhoneMusicMonitoring();
+    }
   }
 
   @ReactMethod
   public void removeListeners(Integer count) {
     listenerCount = Math.max(listenerCount - count, 0);
-    if (listenerCount == 0) unregisterA2dpReceiver();
+    if (listenerCount == 0) {
+      unregisterA2dpReceiver();
+      stopPhoneMusicMonitoring();
+    }
   }
 
   /**
@@ -739,20 +800,488 @@ public class CarModule extends ReactContextBaseJavaModule {
   }
 
   /**
-   * 获取蓝牙连接状态以及手机侧（或其它媒体应用）是否正在播放音乐。
+   * 获取蓝牙连接状态、手机音乐播放状态、元数据（歌名/歌手/时长/进度）与通知使用权状态。
    * ownPlaying 表示本播放器当前是否正在播放，用于在统计活跃媒体播放器时排除本应用自身。
    */
   @ReactMethod
-  public void getBluetoothMusicState(boolean ownPlaying, Promise promise) {
+  public void getBluetoothMusicState(final boolean ownPlaying, final Promise promise) {
+    mainHandler.post(new Runnable() {
+      @Override
+      public void run() {
+        try {
+          lastOwnPlaying = ownPlaying;
+          refreshNotificationMeta();
+          updatePhoneMusicController();
+          promise.resolve(buildPhoneMusicState(ownPlaying));
+        } catch (Exception e) {
+          promise.reject("CAR_BT_MUSIC_STATE_ERROR", e);
+        }
+      }
+    });
+  }
+
+  /**
+   * 控制手机侧音乐播放（通过媒体会话或系统媒体按键），供车机界面与方向盘按键使用
+   */
+  @ReactMethod
+  public void sendPhoneMusicCommand(final String command, final Promise promise) {
+    mainHandler.post(new Runnable() {
+      @Override
+      public void run() {
+        boolean handled = false;
+        try {
+          updatePhoneMusicController();
+          MediaController controller = phoneMusicController;
+          if (controller != null) {
+            MediaController.TransportControls controls = controller.getTransportControls();
+            if (controls != null) handled = dispatchPhoneControllerCommand(controller, controls, command);
+          }
+          if (!handled) handled = dispatchPhoneMediaKey(command);
+          promise.resolve(handled);
+        } catch (Exception e) {
+          promise.resolve(false);
+        }
+      }
+    });
+  }
+
+  /**
+   * 是否已开启通知使用权（用于读取手机音乐歌名/歌词并控制手机播放）
+   */
+  @ReactMethod
+  public void isPhoneMusicAccessEnabled(Promise promise) {
     try {
-      boolean connected = isA2dpConnected();
-      WritableMap state = Arguments.createMap();
-      state.putBoolean("connected", connected);
-      state.putBoolean("phonePlaying", connected && isOtherMusicPlaying(ownPlaying));
-      promise.resolve(state);
+      promise.resolve(isPhoneMusicListenerEnabled());
     } catch (Exception e) {
-      promise.reject("CAR_BT_MUSIC_STATE_ERROR", e);
+      promise.resolve(false);
     }
+  }
+
+  /**
+   * 打开系统通知使用权设置页，引导用户授予本应用通知使用权
+   */
+  @ReactMethod
+  public void openPhoneMusicAccessSettings(Promise promise) {
+    try {
+      Intent intent = new Intent();
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+        intent.setAction(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+      } else {
+        intent.setAction("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS");
+      }
+      if (startSettingsActivity(intent)) {
+        promise.resolve(true);
+        return;
+      }
+      promise.resolve(startSettingsActivity(new Intent(Settings.ACTION_SETTINGS)));
+    } catch (Exception e) {
+      promise.resolve(false);
+    }
+  }
+
+  public static void notifyPhoneMusicChanged() {
+    final CarModule module = instance;
+    if (module == null) return;
+    module.mainHandler.post(new Runnable() {
+      @Override
+      public void run() {
+        module.handlePhoneMusicExternalChange();
+      }
+    });
+  }
+
+  private void handlePhoneMusicExternalChange() {
+    if (listenerCount <= 0) return;
+    refreshNotificationMeta();
+    updatePhoneMusicController();
+    emitPhoneMusicState();
+  }
+
+  private void startPhoneMusicMonitoring() {
+    mainHandler.post(new Runnable() {
+      @Override
+      public void run() {
+        ensurePhoneMusicSessionManager();
+        registerPhoneMusicSessionsListenerIfPossible();
+        refreshNotificationMeta();
+        updatePhoneMusicController();
+      }
+    });
+  }
+
+  private void stopPhoneMusicMonitoring() {
+    mainHandler.post(new Runnable() {
+      @Override
+      public void run() {
+        unregisterPhoneMusicSessionsListener();
+        releasePhoneMusicController();
+        notificationMeta = null;
+      }
+    });
+  }
+
+  private void ensurePhoneMusicSessionManager() {
+    if (mediaSessionManager == null) {
+      try {
+        mediaSessionManager = (MediaSessionManager) reactContext.getSystemService(Context.MEDIA_SESSION_SERVICE);
+      } catch (Exception ignored) {
+      }
+    }
+    if (phoneMusicListenerComponent == null) {
+      try {
+        phoneMusicListenerComponent = new ComponentName(reactContext, PhoneMusicListenerService.class);
+      } catch (Exception ignored) {
+      }
+    }
+  }
+
+  private boolean isPhoneMusicListenerEnabled() {
+    if (PhoneMusicListenerService.getInstance() != null) return true;
+    ensurePhoneMusicSessionManager();
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && phoneMusicListenerComponent != null) {
+        NotificationManager notificationManager = (NotificationManager) reactContext.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (notificationManager != null && notificationManager.isNotificationListenerAccessGranted(phoneMusicListenerComponent)) {
+          return true;
+        }
+      }
+    } catch (Exception ignored) {
+    }
+    try {
+      String enabled = Settings.Secure.getString(reactContext.getContentResolver(), "enabled_notification_listeners");
+      if (enabled != null && !enabled.isEmpty()) {
+        String ownPackage = reactContext.getPackageName();
+        for (String name : enabled.split(":")) {
+          ComponentName componentName = ComponentName.unflattenFromString(name);
+          if (componentName != null && ownPackage.equals(componentName.getPackageName())) return true;
+        }
+      }
+    } catch (Exception ignored) {
+    }
+    return false;
+  }
+
+  private void registerPhoneMusicSessionsListenerIfPossible() {
+    if (phoneMusicSessionsListenerRegistered) return;
+    ensurePhoneMusicSessionManager();
+    if (mediaSessionManager == null || phoneMusicListenerComponent == null) return;
+    if (!isPhoneMusicListenerEnabled()) return;
+    try {
+      mediaSessionManager.addOnActiveSessionsChangedListener(phoneMusicSessionsListener, phoneMusicListenerComponent);
+      phoneMusicSessionsListenerRegistered = true;
+    } catch (Exception ignored) {
+    }
+  }
+
+  private void unregisterPhoneMusicSessionsListener() {
+    if (!phoneMusicSessionsListenerRegistered) return;
+    phoneMusicSessionsListenerRegistered = false;
+    try {
+      if (mediaSessionManager != null) mediaSessionManager.removeOnActiveSessionsChangedListener(phoneMusicSessionsListener);
+    } catch (Exception ignored) {
+    }
+  }
+
+  private void updatePhoneMusicController() {
+    ensurePhoneMusicSessionManager();
+    registerPhoneMusicSessionsListenerIfPossible();
+    MediaController selected = pickPhoneMusicController(getPhoneMusicSessions());
+    MediaController current = phoneMusicController;
+    if (selected != null && current != null && sameSession(current, selected)) return;
+    releasePhoneMusicController();
+    if (selected == null) return;
+    phoneMusicController = selected;
+    phoneMusicControllerCallback = new MediaController.Callback() {
+      @Override
+      public void onPlaybackStateChanged(PlaybackState state) {
+        mainHandler.post(new Runnable() {
+          @Override
+          public void run() {
+            emitPhoneMusicState();
+          }
+        });
+      }
+
+      @Override
+      public void onMetadataChanged(MediaMetadata metadata) {
+        mainHandler.post(new Runnable() {
+          @Override
+          public void run() {
+            emitPhoneMusicState();
+          }
+        });
+      }
+
+      @Override
+      public void onSessionDestroyed() {
+        mainHandler.post(new Runnable() {
+          @Override
+          public void run() {
+            handlePhoneMusicExternalChange();
+          }
+        });
+      }
+    };
+    try {
+      selected.registerCallback(phoneMusicControllerCallback);
+    } catch (Exception ignored) {
+    }
+  }
+
+  private void releasePhoneMusicController() {
+    if (phoneMusicController != null && phoneMusicControllerCallback != null) {
+      try {
+        phoneMusicController.unregisterCallback(phoneMusicControllerCallback);
+      } catch (Exception ignored) {
+      }
+    }
+    phoneMusicController = null;
+    phoneMusicControllerCallback = null;
+  }
+
+  private List<MediaController> getPhoneMusicSessions() {
+    if (mediaSessionManager == null || phoneMusicListenerComponent == null) return null;
+    if (!isPhoneMusicListenerEnabled()) return null;
+    try {
+      return mediaSessionManager.getActiveSessions(phoneMusicListenerComponent);
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  private MediaController pickPhoneMusicController(List<MediaController> sessions) {
+    if (sessions == null) return null;
+    String ownPackage = reactContext.getPackageName();
+    MediaController bluetoothPlaying = null;
+    MediaController bluetoothOther = null;
+    MediaController otherPlaying = null;
+    for (MediaController controller : sessions) {
+      if (controller == null) continue;
+      String packageName;
+      try {
+        packageName = controller.getPackageName();
+      } catch (Exception e) {
+        continue;
+      }
+      if (packageName == null || ownPackage.equals(packageName)) continue;
+      boolean playing = isPlayingState(safePlaybackState(controller));
+      if (isBluetoothPackage(packageName)) {
+        if (playing) {
+          bluetoothPlaying = controller;
+          break;
+        }
+        if (bluetoothOther == null) bluetoothOther = controller;
+      } else if (playing && otherPlaying == null) {
+        otherPlaying = controller;
+      }
+    }
+    if (bluetoothPlaying != null) return bluetoothPlaying;
+    if (bluetoothOther != null) return bluetoothOther;
+    return otherPlaying;
+  }
+
+  private boolean sameSession(MediaController first, MediaController second) {
+    try {
+      return first.getSessionToken().equals(second.getSessionToken());
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private static PlaybackState safePlaybackState(MediaController controller) {
+    try {
+      return controller.getPlaybackState();
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  private static boolean isPlayingState(PlaybackState playbackState) {
+    if (playbackState == null) return false;
+    int state = playbackState.getState();
+    return state == PlaybackState.STATE_PLAYING ||
+      state == PlaybackState.STATE_BUFFERING ||
+      state == PlaybackState.STATE_CONNECTING ||
+      state == PlaybackState.STATE_FAST_FORWARDING ||
+      state == PlaybackState.STATE_REWINDING;
+  }
+
+  private boolean dispatchPhoneControllerCommand(MediaController controller, MediaController.TransportControls controls, String command) {
+    if (command == null) return false;
+    switch (command) {
+      case "play":
+        controls.play();
+        return true;
+      case "pause":
+        controls.pause();
+        return true;
+      case "toggle":
+        if (isPlayingState(safePlaybackState(controller))) controls.pause();
+        else controls.play();
+        return true;
+      case "next":
+        controls.skipToNext();
+        return true;
+      case "prev":
+        controls.skipToPrevious();
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private boolean dispatchPhoneMediaKey(String command) {
+    if (command == null) return false;
+    int keyCode;
+    switch (command) {
+      case "play":
+        keyCode = KeyEvent.KEYCODE_MEDIA_PLAY;
+        break;
+      case "pause":
+        keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE;
+        break;
+      case "toggle":
+        keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+        break;
+      case "next":
+        keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+        break;
+      case "prev":
+        keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+        break;
+      default:
+        return false;
+    }
+    try {
+      AudioManager audioManager = (AudioManager) reactContext.getSystemService(Context.AUDIO_SERVICE);
+      if (audioManager == null) return false;
+      long now = SystemClock.uptimeMillis();
+      audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+      audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+      return true;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private void refreshNotificationMeta() {
+    try {
+      notificationMeta = PhoneMusicListenerService.readLatestMediaMeta(reactContext.getPackageName());
+    } catch (Exception ignored) {
+      notificationMeta = null;
+    }
+  }
+
+  private WritableMap buildPhoneMusicState(boolean ownPlaying) {
+    WritableMap state = Arguments.createMap();
+    boolean connected = isA2dpConnected();
+    boolean listenerEnabled = isPhoneMusicListenerEnabled();
+    state.putBoolean("connected", connected);
+    state.putBoolean("listenerEnabled", listenerEnabled);
+
+    MediaController controller = phoneMusicController;
+    PlaybackState playbackState = null;
+    MediaMetadata metadata = null;
+    if (controller != null) {
+      playbackState = safePlaybackState(controller);
+      try {
+        metadata = controller.getMetadata();
+      } catch (Exception ignored) {
+      }
+    }
+    boolean hasSession = controller != null;
+    boolean sessionPlaying = isPlayingState(playbackState);
+    boolean phonePlaying;
+    if (hasSession) {
+      if (playbackState == null || playbackState.getState() == PlaybackState.STATE_NONE) {
+        phonePlaying = connected && isOtherMusicPlaying(ownPlaying);
+      } else {
+        phonePlaying = connected && sessionPlaying;
+      }
+    } else {
+      phonePlaying = connected && isOtherMusicPlaying(ownPlaying);
+    }
+
+    String title = "";
+    String artist = "";
+    String album = "";
+    long duration = 0;
+    String sessionPackage = "";
+    if (controller != null) {
+      try {
+        sessionPackage = controller.getPackageName();
+      } catch (Exception ignored) {
+      }
+    }
+    if (metadata != null) {
+      try {
+        title = safeString(metadata.getString(MediaMetadata.METADATA_KEY_TITLE));
+        artist = safeString(metadata.getString(MediaMetadata.METADATA_KEY_ARTIST));
+        album = safeString(metadata.getString(MediaMetadata.METADATA_KEY_ALBUM));
+        duration = metadata.getLong(MediaMetadata.METADATA_KEY_DURATION);
+      } catch (Exception ignored) {
+      }
+    }
+    PhoneMusicListenerService.MediaMeta meta = notificationMeta;
+    if (meta != null) {
+      if (title.isEmpty()) title = safeString(meta.title);
+      if (artist.isEmpty()) artist = safeString(meta.artist);
+      if (album.isEmpty()) album = safeString(meta.album);
+      if (duration <= 0) duration = Math.max(meta.duration, 0);
+    }
+    long position = 0;
+    if (playbackState != null) {
+      position = Math.max(playbackState.getPosition(), 0);
+      if (sessionPlaying) {
+        long updateTime = playbackState.getLastPositionUpdateTime();
+        float speed = playbackState.getPlaybackSpeed();
+        if (updateTime > 0 && speed > 0) {
+          long elapsed = SystemClock.elapsedRealtime() - updateTime;
+          if (elapsed > 0) position += (long) (elapsed * speed);
+        }
+      }
+    }
+    if (duration > 0 && position > duration) position = duration;
+
+    state.putBoolean("phonePlaying", phonePlaying);
+    state.putBoolean("playing", phonePlaying);
+    state.putString("title", title);
+    state.putString("artist", artist);
+    state.putString("album", album);
+    state.putDouble("duration", (double) Math.max(duration, 0));
+    state.putDouble("position", (double) position);
+    state.putString("packageName", sessionPackage == null ? "" : sessionPackage);
+    String source = "";
+    if (hasSession) source = "session";
+    else if (phonePlaying) source = meta != null ? "notification" : "audio";
+    state.putString("source", source);
+    return state;
+  }
+
+  private void emitPhoneMusicState() {
+    try {
+      WritableMap state = buildPhoneMusicState(lastOwnPlaying);
+      reactContext
+        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
+        .emit(EVENT_PHONE_MUSIC_STATE_CHANGED, state);
+    } catch (Exception ignored) {
+    }
+  }
+
+  private static String safeString(String value) {
+    return value == null ? "" : value.trim();
+  }
+
+  static boolean isBluetoothPackage(String packageName) {
+    if (packageName == null) return false;
+    String lower = packageName.toLowerCase(Locale.US);
+    for (String part : lower.split("\\.")) {
+      if (part.equals("bt") || part.startsWith("bt") || part.contains("bluetooth") ||
+        part.contains("avrcp") || part.contains("a2dp")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -771,8 +1300,9 @@ public class CarModule extends ReactContextBaseJavaModule {
 
   /**
    * 自动开关本机 WiFi 热点（供手机连接车机遥控使用）。
-   * 优先通过反射调用旧版 WifiManager#setWifiApEnabled（Android 5~8 常见可用），
-   * 失败时尝试 ConnectivityManager#startTethering；均失败返回 manual，由界面提示用户手动打开。
+   * 优先通过反射调用旧版 WifiManager#setWifiApEnabled（Android 9 及以下 / 部分定制 ROM 可用），
+   * 失败时在 Android 11+ 尝试 TetheringManager#startTethering，低版本反射调用 ConnectivityManager#startTethering。
+   * 返回结果：enabled / already_enabled / disabled / noop / need_permission（需授予「修改系统设置」权限）/ manual（需手动开启）/ failed。
    * 仅关闭由本应用开启的热点，避免影响用户自己打开的热点。
    */
   @ReactMethod
@@ -785,11 +1315,12 @@ public class CarModule extends ReactContextBaseJavaModule {
           promise.resolve("already_enabled");
           return;
         }
-        if (enableHotspot()) {
+        String result = enableHotspot();
+        if ("enabled".equals(result)) {
           prefs.edit().putBoolean(KEY_HOTSPOT_OWNED, true).apply();
           promise.resolve("enabled");
         } else {
-          promise.resolve("manual");
+          promise.resolve(result);
         }
         return;
       }
@@ -802,6 +1333,54 @@ public class CarModule extends ReactContextBaseJavaModule {
       promise.resolve(disabled ? "disabled" : "failed");
     } catch (Exception e) {
       promise.resolve("failed");
+    }
+  }
+
+  /**
+   * 打开系统热点设置或权限授权页面：
+   * requestWriteSettings 为 true 且尚未授予「修改系统设置」权限时优先打开该权限授权页，
+   * 否则打开系统热点设置页供用户手动开启热点。
+   * 返回打开后的页面类型：write_settings / hotspot_settings / failed
+   */
+  @ReactMethod
+  public void openHotspotSettings(boolean requestWriteSettings, Promise promise) {
+    try {
+      if (requestWriteSettings && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !canWriteSystemSettings()) {
+        Intent writeSettingsIntent = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+          Uri.parse("package:" + reactContext.getPackageName()));
+        if (startSettingsActivity(writeSettingsIntent)) {
+          promise.resolve("write_settings");
+          return;
+        }
+      }
+      Intent[] candidates = new Intent[] {
+        new Intent("android.settings.WIFI_TETHER_SETTINGS"),
+        new Intent().setComponent(new ComponentName("com.android.settings", "com.android.settings.TetherSettings")),
+        new Intent().setComponent(new ComponentName("com.android.settings", "com.android.settings.WifiTetherSettings")),
+        new Intent().setComponent(new ComponentName("com.android.settings", "com.android.settings.wifi.tether.WifiTetherSettings")),
+        new Intent(Settings.ACTION_WIRELESS_SETTINGS),
+        new Intent(Settings.ACTION_SETTINGS)
+      };
+      for (Intent intent : candidates) {
+        if (startSettingsActivity(intent)) {
+          promise.resolve("hotspot_settings");
+          return;
+        }
+      }
+      promise.resolve("failed");
+    } catch (Exception e) {
+      promise.resolve("failed");
+    }
+  }
+
+  private boolean startSettingsActivity(Intent intent) {
+    try {
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      if (intent.resolveActivity(reactContext.getPackageManager()) == null) return false;
+      reactContext.startActivity(intent);
+      return true;
+    } catch (Exception e) {
+      return false;
     }
   }
 
@@ -891,24 +1470,112 @@ public class CarModule extends ReactContextBaseJavaModule {
 
   /**
    * 语音播报（TTS），用于切歌时播报歌名
+   * TextToSpeech 初始化是异步的，未就绪时先暂存文本，初始化完成后再播报
    */
   @ReactMethod
-  public void speak(String text, Promise promise) {
+  public void speak(final String text, final Promise promise) {
+    mainHandler.post(new Runnable() {
+      @Override
+      public void run() {
+        handleSpeak(text, promise);
+      }
+    });
+  }
+
+  private void handleSpeak(String text, Promise promise) {
     try {
-      if (text == null || text.trim().isEmpty()) {
+      String content = text == null ? null : text.trim();
+      if (content == null || content.isEmpty()) {
         promise.resolve(false);
         return;
       }
+      if (ttsReady && tts != null) {
+        promise.resolve(speakNow(content));
+        return;
+      }
+      if (ttsInitializing) {
+        // 初始化期间连续切歌时只保留最新的播报内容
+        if (pendingTtsPromise != null && pendingTtsPromise != promise) pendingTtsPromise.resolve(false);
+        pendingTtsText = content;
+        pendingTtsPromise = promise;
+        return;
+      }
+      if (SystemClock.elapsedRealtime() < ttsRetryAfter) {
+        promise.resolve(false);
+        return;
+      }
+      if (pendingTtsPromise != null && pendingTtsPromise != promise) pendingTtsPromise.resolve(false);
+      pendingTtsText = content;
+      pendingTtsPromise = promise;
       initTts();
-      if (tts == null) {
-        promise.resolve(false);
-        return;
-      }
-      int result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "lx_car_tts");
-      promise.resolve(result == TextToSpeech.SUCCESS);
     } catch (Exception e) {
       promise.resolve(false);
     }
+  }
+
+  private boolean speakNow(String text) {
+    if (!ttsReady || tts == null) return false;
+    try {
+      applyTtsLanguage(text);
+      int result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "lx_car_tts");
+      return result == TextToSpeech.SUCCESS;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private void applyTtsLanguage(String text) {
+    if (tts == null) return;
+    Locale locale = chooseTtsLocale(text);
+    if (setTtsLanguage(locale)) return;
+    if (!Locale.SIMPLIFIED_CHINESE.equals(locale) && setTtsLanguage(Locale.SIMPLIFIED_CHINESE)) return;
+    Locale defaultLocale = Locale.getDefault();
+    if (!defaultLocale.equals(locale) && !defaultLocale.equals(Locale.SIMPLIFIED_CHINESE)) {
+      setTtsLanguage(defaultLocale);
+    }
+  }
+
+  private boolean setTtsLanguage(Locale locale) {
+    if (tts == null || locale == null) return false;
+    try {
+      int result = tts.setLanguage(locale);
+      return result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private Locale chooseTtsLocale(String text) {
+    Locale defaultLocale = Locale.getDefault();
+    if (!"zh".equals(defaultLocale.getLanguage()) && containsChinese(text)) return Locale.SIMPLIFIED_CHINESE;
+    return defaultLocale;
+  }
+
+  private boolean containsChinese(String text) {
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if (c >= 0x4E00 && c <= 0x9FFF) return true;
+    }
+    return false;
+  }
+
+  private void releaseTts() {
+    TextToSpeech oldTts = tts;
+    tts = null;
+    ttsReady = false;
+    if (oldTts != null) {
+      try {
+        oldTts.shutdown();
+      } catch (Exception ignored) {
+      }
+    }
+  }
+
+  private void resolvePendingTts(boolean success) {
+    pendingTtsText = null;
+    Promise promise = pendingTtsPromise;
+    pendingTtsPromise = null;
+    if (promise != null) promise.resolve(success);
   }
 
   private WifiManager getWifiManager() {
@@ -918,13 +1585,25 @@ public class CarModule extends ReactContextBaseJavaModule {
   private boolean isHotspotEnabled() {
     try {
       WifiManager wifiManager = getWifiManager();
-      if (wifiManager == null) return false;
-      Method isWifiApEnabled = WifiManager.class.getMethod("isWifiApEnabled");
-      Object result = isWifiApEnabled.invoke(wifiManager);
-      return result instanceof Boolean && (Boolean) result;
-    } catch (Exception e) {
-      return false;
+      if (wifiManager != null) {
+        Method isWifiApEnabled = WifiManager.class.getMethod("isWifiApEnabled");
+        Object result = isWifiApEnabled.invoke(wifiManager);
+        if (result instanceof Boolean) return (Boolean) result;
+      }
+    } catch (Exception ignored) {
     }
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Object tetheringManager = reactContext.getSystemService(Context.TETHERING_SERVICE);
+        if (tetheringManager != null) {
+          Method getTetheredIfaces = tetheringManager.getClass().getMethod("getTetheredIfaces");
+          Object result = getTetheredIfaces.invoke(tetheringManager);
+          if (result instanceof List && !((List<?>) result).isEmpty()) return true;
+        }
+      }
+    } catch (Exception ignored) {
+    }
+    return false;
   }
 
   private WifiConfiguration getHotspotConfig(WifiManager wifiManager) {
@@ -944,18 +1623,27 @@ public class CarModule extends ReactContextBaseJavaModule {
     return config;
   }
 
-  private boolean enableHotspot() {
+  private String enableHotspot() {
+    // 方案一：反射调用旧版隐藏接口 WifiManager#setWifiApEnabled（Android 9 及以下 / 部分定制 ROM 可用）
     WifiManager wifiManager = getWifiManager();
     if (wifiManager != null) {
       try {
         WifiConfiguration config = getHotspotConfig(wifiManager);
         Method setWifiApEnabled = WifiManager.class.getMethod("setWifiApEnabled", WifiConfiguration.class, boolean.class);
         Object result = setWifiApEnabled.invoke(wifiManager, config, true);
-        if (!(result instanceof Boolean) || (Boolean) result) return true;
+        if (!(result instanceof Boolean) || (Boolean) result) return "enabled";
       } catch (Exception ignored) {
       }
     }
-    return startTethering();
+    // 方案二：Android 11+ 公开接口 TetheringManager（系统要求系统签名权限或「修改系统设置」特殊权限）
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      String result = startTetheringManager();
+      if ("enabled".equals(result)) return "enabled";
+      if ("permission".equals(result)) return canWriteSystemSettings() ? "manual" : "need_permission";
+      return "manual";
+    }
+    // 方案三：Android 10 及以下反射调用 ConnectivityManager#startTethering（一般需系统签名权限）
+    return "enabled".equals(startTethering()) ? "enabled" : "manual";
   }
 
   private boolean disableHotspot() {
@@ -966,6 +1654,17 @@ public class CarModule extends ReactContextBaseJavaModule {
         Method setWifiApEnabled = WifiManager.class.getMethod("setWifiApEnabled", WifiConfiguration.class, boolean.class);
         Object result = setWifiApEnabled.invoke(wifiManager, config, false);
         if (!(result instanceof Boolean) || (Boolean) result) return true;
+      } catch (Exception ignored) {
+      }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      try {
+        Object tetheringManager = reactContext.getSystemService(Context.TETHERING_SERVICE);
+        if (tetheringManager != null) {
+          Method stopTethering = tetheringManager.getClass().getMethod("stopTethering", int.class);
+          stopTethering.invoke(tetheringManager, getTetheringWifiType());
+          return true;
+        }
       } catch (Exception ignored) {
       }
     }
@@ -981,10 +1680,63 @@ public class CarModule extends ReactContextBaseJavaModule {
     }
   }
 
-  private boolean startTethering() {
+  /**
+   * Android 11+ 通过 TetheringManager#startTethering 开启热点并等待系统回调结果
+   * 返回 enabled / permission / failed / unsupported
+   */
+  private String startTetheringManager() {
+    try {
+      final Object tetheringManager = reactContext.getSystemService(Context.TETHERING_SERVICE);
+      if (tetheringManager == null) return "unsupported";
+      Class<?> callbackClass = Class.forName("android.net.TetheringManager$StartTetheringCallback");
+      final CountDownLatch latch = new CountDownLatch(1);
+      final boolean[] started = { false };
+      Object callback = Proxy.newProxyInstance(callbackClass.getClassLoader(), new Class<?>[] { callbackClass }, new InvocationHandler() {
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] args) {
+          String name = method.getName();
+          if ("onTetheringStarted".equals(name)) {
+            started[0] = true;
+            latch.countDown();
+          } else if ("onTetheringFailed".equals(name)) {
+            latch.countDown();
+          }
+          return null;
+        }
+      });
+      Method startTethering = null;
+      for (Method method : tetheringManager.getClass().getMethods()) {
+        Class<?>[] types = method.getParameterTypes();
+        if ("startTethering".equals(method.getName()) && types.length == 3 && types[0] == int.class) {
+          startTethering = method;
+          break;
+        }
+      }
+      if (startTethering == null) return "unsupported";
+      Executor executor = new Executor() {
+        @Override
+        public void execute(Runnable command) {
+          new Thread(command).start();
+        }
+      };
+      startTethering.invoke(tetheringManager, getTetheringWifiType(), executor, callback);
+      if (latch.await(2000, TimeUnit.MILLISECONDS)) {
+        return started[0] ? "enabled" : "failed";
+      }
+      // 部分系统回调较慢，超时后按已发起开启处理
+      return "enabled";
+    } catch (Exception e) {
+      return isPermissionException(e) ? "permission" : "unsupported";
+    }
+  }
+
+  /**
+   * Android 10 及以下反射调用 ConnectivityManager#startTethering
+   */
+  private String startTethering() {
     try {
       ConnectivityManager connectivityManager = (ConnectivityManager) reactContext.getSystemService(Context.CONNECTIVITY_SERVICE);
-      if (connectivityManager == null) return false;
+      if (connectivityManager == null) return "unsupported";
       Class<?> callbackClass = Class.forName("android.net.ConnectivityManager$OnStartTetheringCallback");
       Object callback = Proxy.newProxyInstance(callbackClass.getClassLoader(), new Class<?>[] { callbackClass }, new InvocationHandler() {
         @Override
@@ -994,10 +1746,30 @@ public class CarModule extends ReactContextBaseJavaModule {
       });
       Method startTethering = ConnectivityManager.class.getMethod("startTethering", int.class, boolean.class, callbackClass, Handler.class);
       startTethering.invoke(connectivityManager, getTetheringWifiType(), false, callback, new Handler(Looper.getMainLooper()));
-      return true;
+      return "enabled";
+    } catch (Exception e) {
+      return isPermissionException(e) ? "permission" : "unsupported";
+    }
+  }
+
+  private boolean canWriteSystemSettings() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+    try {
+      return Settings.System.canWrite(reactContext);
     } catch (Exception e) {
       return false;
     }
+  }
+
+  private static boolean isPermissionException(Throwable e) {
+    Throwable cause = e;
+    int depth = 0;
+    while (cause != null && depth < 5) {
+      if (cause instanceof SecurityException) return true;
+      cause = cause.getCause();
+      depth++;
+    }
+    return false;
   }
 
   private boolean stopTethering() {
@@ -1110,40 +1882,69 @@ public class CarModule extends ReactContextBaseJavaModule {
   }
 
   private void initTts() {
-    if (tts != null) return;
+    if (ttsReady || ttsInitializing) return;
+    ttsInitializing = true;
+    final int generation = ++ttsGeneration;
+    mainHandler.removeCallbacks(ttsInitTimeoutRunnable);
+    mainHandler.postDelayed(ttsInitTimeoutRunnable, TTS_INIT_TIMEOUT);
     try {
       tts = new TextToSpeech(reactContext.getApplicationContext(), new TextToSpeech.OnInitListener() {
         @Override
         public void onInit(int status) {
-          ttsReady = status == TextToSpeech.SUCCESS;
-          if (!ttsReady || tts == null) return;
+          if (generation != ttsGeneration) return;
+          mainHandler.removeCallbacks(ttsInitTimeoutRunnable);
+          ttsInitializing = false;
+          if (status != TextToSpeech.SUCCESS || tts == null) {
+            ttsRetryAfter = SystemClock.elapsedRealtime() + TTS_RETRY_INTERVAL;
+            releaseTts();
+            resolvePendingTts(false);
+            return;
+          }
+          ttsReady = true;
           try {
-            int result = tts.setLanguage(Locale.getDefault());
-            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-              tts.setLanguage(Locale.CHINA);
-            }
+            // 使用导航语音用途，播报时系统会自动压低音乐音量，避免被音乐盖住
+            tts.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build());
           } catch (Exception ignored) {
+          }
+          String text = pendingTtsText;
+          pendingTtsText = null;
+          Promise promise = pendingTtsPromise;
+          pendingTtsPromise = null;
+          if (text != null) {
+            boolean success = speakNow(text);
+            if (promise != null) promise.resolve(success);
+          } else if (promise != null) {
+            promise.resolve(true);
           }
         }
       });
     } catch (Exception e) {
-      tts = null;
+      mainHandler.removeCallbacks(ttsInitTimeoutRunnable);
+      ttsInitializing = false;
+      ttsRetryAfter = SystemClock.elapsedRealtime() + TTS_RETRY_INTERVAL;
+      releaseTts();
+      resolvePendingTts(false);
     }
   }
 
   private boolean isA2dpConnected() {
     try {
       BluetoothManager bluetoothManager = (BluetoothManager) reactContext.getSystemService(Context.BLUETOOTH_SERVICE);
-      if (bluetoothManager == null) return false;
-      BluetoothAdapter adapter = bluetoothManager.getAdapter();
-      if (adapter == null || !adapter.isEnabled()) return false;
-      if (adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED) return true;
-      // 车机通常作为 A2DP Sink 接收手机音频，需要同时检查 Sink 连接状态
-      return adapter.getProfileConnectionState(PROFILE_A2DP_SINK) == BluetoothProfile.STATE_CONNECTED;
+      if (bluetoothManager != null) {
+        BluetoothAdapter adapter = bluetoothManager.getAdapter();
+        if (adapter != null && adapter.isEnabled()) {
+          if (adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED) return true;
+          // 车机通常作为 A2DP Sink 接收手机音频，需要同时检查 Sink 连接状态
+          if (adapter.getProfileConnectionState(PROFILE_A2DP_SINK) == BluetoothProfile.STATE_CONNECTED) return true;
+        }
+      }
     } catch (Exception e) {
-      // Android 12+ 未授予蓝牙权限或设备蓝牙异常时，视为未连接
-      return false;
+      // Android 12+ 未授予蓝牙权限或设备蓝牙异常时，退化为使用广播记录的连接状态
     }
+    return a2dpConnectedFromBroadcast || a2dpSinkPlaying;
   }
 
   /**
@@ -1157,6 +1958,8 @@ public class CarModule extends ReactContextBaseJavaModule {
     AudioManager audioManager = (AudioManager) reactContext.getSystemService(Context.AUDIO_SERVICE);
     if (audioManager == null) return false;
     try {
+      // 手机未在播放时，暂停中的播放器配置可能仍留在活跃列表中，避免误判导致车机音乐不必要地暂停
+      if (!ownPlaying && !audioManager.isMusicActive()) return false;
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         List<AudioPlaybackConfiguration> configs = audioManager.getActivePlaybackConfigurations();
         int activeMediaCount = 0;
@@ -1184,12 +1987,21 @@ public class CarModule extends ReactContextBaseJavaModule {
           if (ACTION_A2DP_SINK_PLAYING_STATE_CHANGED.equals(action)) {
             int state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED);
             a2dpSinkPlaying = state == A2DP_SINK_STATE_PLAYING;
+            if (a2dpSinkPlaying) a2dpConnectedFromBroadcast = true;
+            notifyPhoneMusicChanged();
             return;
           }
           int state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED);
-          boolean connected = state == BluetoothProfile.STATE_CONNECTED;
-          if (!connected) a2dpSinkPlaying = false;
-          emitA2dpState(connected, state);
+          if (state == BluetoothProfile.STATE_CONNECTED) {
+            a2dpConnectedFromBroadcast = true;
+            emitA2dpState(true, state);
+            notifyPhoneMusicChanged();
+          } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
+            a2dpConnectedFromBroadcast = false;
+            a2dpSinkPlaying = false;
+            emitA2dpState(false, state);
+            notifyPhoneMusicChanged();
+          }
         }
       };
       IntentFilter filter = new IntentFilter();

@@ -36,6 +36,10 @@ export class StateEvent extends Event {
     this.emit('apiSourceUpdated', source)
   }
 
+  carSourceStatusUpdated() {
+    this.emit('carSourceStatusUpdated')
+  }
+
   themeUpdated(theme: LX.ActiveTheme) {
     this.emit('themeUpdated', theme)
   }
@@ -74,6 +78,10 @@ export class StateEvent extends Event {
 
   playTempPlayListChanged(tempPlayList: PlayerState['tempPlayList']) {
     this.emit('playTempPlayListChanged', tempPlayList)
+  }
+
+  phoneMusicChanged() {
+    this.emit('phoneMusicChanged')
   }
 
   /**

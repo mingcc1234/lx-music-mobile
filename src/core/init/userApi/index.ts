@@ -1,6 +1,7 @@
 import { type InitParams, onScriptAction, sendAction, type ResponseParams, type UpdateInfoParams, type RequestParams } from '@/utils/nativeModules/userApi'
 import { log, setUserApiList, setUserApiStatus } from '@/core/userApi'
 import { isBuiltinSourceSwitching, isMusicUrlRequestPending, recoverFromSourceInitFailure } from '@/core/carSources'
+import { getProbeApiId } from '@/core/apiSource'
 import settingState from '@/store/setting/state'
 import BackgroundTimer from 'react-native-background-timer'
 import { fetchData } from './request'
@@ -75,7 +76,8 @@ export default async(setting: LX.AppSetting) => {
   const handleStateChange = ({ status, errorMessage, info }: InitParams) => {
     // console.log(status, message, info)
     setUserApiStatus(status, errorMessage)
-    if (!info || info.id !== settingState.setting['common.apiSource']) return
+    const probeApiId = getProbeApiId()
+    if (!info || (info.id !== settingState.setting['common.apiSource'] && info.id !== probeApiId)) return
     if (status) {
       if (info.sources) {
         let apis: any = {}
@@ -177,7 +179,7 @@ export default async(setting: LX.AppSetting) => {
         }
         global.lx.qualityList = qualitys
         global.lx.apis = apis
-        global.state_event.apiSourceUpdated(settingState.setting['common.apiSource'])
+        if (!probeApiId) global.state_event.apiSourceUpdated(settingState.setting['common.apiSource'])
       }
     } else {
       const handleInitFailed = async() => {

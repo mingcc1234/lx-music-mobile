@@ -1,15 +1,31 @@
+import { useState } from 'react'
 import { createStyle } from '@/utils/tools'
 import { View } from 'react-native'
 import PlayModeBtn from './PlayModeBtn'
 import MusicAddBtn from './MusicAddBtn'
 import DesktopLyricBtn from './DesktopLyricBtn'
 import CommentBtn from './CommentBtn'
+import Btn from './Btn'
+import { switchCurrentMusicSource } from '@/core/carSourceSwitch'
+
+const SwitchSourceBtn = () => {
+  const [switching, setSwitching] = useState(false)
+  const handlePress = () => {
+    if (switching) return
+    setSwitching(true)
+    void switchCurrentMusicSource().finally(() => {
+      setSwitching(false)
+    })
+  }
+  return <Btn icon="share" onPress={handlePress} />
+}
 
 export default () => {
   return (
     <View style={styles.container}>
       <DesktopLyricBtn />
       <MusicAddBtn />
+      <SwitchSourceBtn />
       <PlayModeBtn />
       <CommentBtn />
     </View>

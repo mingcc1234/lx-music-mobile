@@ -107,6 +107,21 @@ declare global {
       'theme.customBgImage': string
 
       /**
+       * 自定义背景图片缩放比例
+       */
+      'theme.customBgImageScale': number
+
+      /**
+       * 自定义背景图片水平偏移（相对屏幕宽度的比例，-1 ~ 1）
+       */
+      'theme.customBgImageOffsetX': number
+
+      /**
+       * 自定义背景图片垂直偏移（相对屏幕高度的比例，-1 ~ 1）
+       */
+      'theme.customBgImageOffsetY': number
+
+      /**
        * 字体阴影
        */
       'theme.fontShadow': boolean
@@ -135,6 +150,26 @@ declare global {
        * 启动软件时是否恢复上次播放进度
        */
       'player.isSavePlayTime': boolean
+
+      /**
+       * 起播/切歌时音量淡入
+       */
+      'player.volumeFade': boolean
+
+      /**
+       * 切歌时语音播报歌名
+       */
+      'player.voiceAnnounce': boolean
+
+      /**
+       * 离线模式：仅播放已缓存的歌曲
+       */
+      'player.offlineMode': boolean
+
+      /**
+       * 播放失败时自动换源（同平台多源 + 跨平台匹配）
+       */
+      'player.autoSourceSwitch': boolean
 
       /**
        * 音量大小
@@ -377,21 +412,6 @@ declare global {
       'car.keepScreenOn': boolean
 
       /**
-       * 车机模式下是否强制使用深色主题
-       */
-      'car.darkTheme': boolean
-
-      /**
-       * 车机模式下默认记住播放进度（断点续播）
-       */
-      'car.resumePlayTime': boolean
-
-      /**
-       * 车机模式下起播/切歌时音量淡入
-       */
-      'car.volumeFade': boolean
-
-      /**
        * 车机模式下连接蓝牙时自动续播
        */
       'car.autoResumeOnBluetooth': boolean
@@ -417,24 +437,9 @@ declare global {
       'car.autoHotspot': boolean
 
       /**
-       * 车机模式下切歌时语音播报歌名
-       */
-      'car.voiceAnnounce': boolean
-
-      /**
-       * 车机离线模式：仅播放已缓存的歌曲
-       */
-      'car.offlineMode': boolean
-
-      /**
        * 车机驾驶专注模式：简化播放页展示，减少分心
        */
       'car.drivingMode': boolean
-
-      /**
-       * 播放失败时自动换源（同平台多源 + 跨平台匹配）
-       */
-      'car.autoSourceSwitch': boolean
 
       /**
        * 已启用的内置音源 id 列表（英文逗号分隔，顺序即同平台换源优先级）

@@ -1,7 +1,6 @@
 import TrackPlayer from 'react-native-track-player'
 import BackgroundTimer from 'react-native-background-timer'
 import settingState from '@/store/setting/state'
-import { isCarModeActive } from '@/core/car'
 
 const FADE_DURATION = 260
 const FADE_STEP_INTERVAL = 40
@@ -17,7 +16,7 @@ const clearFadeTimer = () => {
 }
 
 /**
- * 取消正在进行的淡入并恢复目标音量（车机模式起播/切歌防爆音）
+ * 取消正在进行的淡入并恢复目标音量
  */
 export const cancelVolumeFade = (restore = true) => {
   fadeToken++
@@ -29,7 +28,7 @@ export const playWithFade = async() => {
   fadeToken++
   clearFadeTimer()
   const targetVolume = settingState.setting['player.volume']
-  if (!settingState.setting['car.volumeFade'] || !isCarModeActive()) {
+  if (!settingState.setting['player.volumeFade']) {
     await TrackPlayer.play()
     return
   }

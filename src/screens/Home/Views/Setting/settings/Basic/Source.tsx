@@ -14,6 +14,7 @@ import Button from '../../components/Button'
 import UserApiEditModal, { type UserApiEditModalType } from './UserApiEditModal'
 import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
+import { formatSourceFailReason, formatSourceSpeed, sortUserApiListByStatus, useBuiltinSourceStatus } from './useSourceStatus'
 // import { importUserApi, removeUserApi } from '@/core/userApi'
 
 const apiSourceList = apiSourceInfo.map(api => ({
@@ -28,25 +29,34 @@ const useActive = (id: string) => {
   return isActive
 }
 
-const Item = ({ id, name, desc, statusLabel, change }: {
+const Item = ({ id, name, desc, statusLabel, infoLabel, errorLabel, disabled, change }: {
   id: string
   name: string
   desc?: string
   statusLabel?: string
+  infoLabel?: string
+  errorLabel?: string
+  disabled?: boolean
   change: (id: string) => void
 }) => {
   const isActive = useActive(id)
   const theme = useTheme()
   // const [toggleCheckBox, setToggleCheckBox] = useState(false)
   return (
-    <CheckBox marginBottom={5} check={isActive} onChange={() => { change(id) }} need>
+    <CheckBox marginBottom={5} check={isActive} disabled={disabled} onChange={() => { if (!disabled) change(id) }} need>
       <Text style={styles.sourceLabel}>
         {name}
         {
           desc ? <Text style={styles.sourceDesc} color={theme['c-500']} size={13}>  {desc}</Text> : null
         }
         {
+          infoLabel ? <Text style={styles.sourceStatus} color={theme['c-font-label']} size={13}>  {infoLabel}</Text> : null
+        }
+        {
           statusLabel ? <Text style={styles.sourceStatus} size={13}>  {statusLabel}</Text> : null
+        }
+        {
+          errorLabel ? <Text style={styles.sourceStatus} color="#e5484d" size={13}>  {errorLabel}</Text> : null
         }
       </Text>
     </CheckBox>
@@ -64,6 +74,7 @@ export default memo(() => {
     setApiSource(id)
   }, [])
   const userApiListRaw = useUserApiList()
+  const statusMap = useBuiltinSourceStatus()
   const apiStatus = useStatus()
   const apiSourceSetting = useSettingValue('common.apiSource')
   const userApiList = useMemo(() => {
@@ -75,20 +86,26 @@ export default memo(() => {
 
       return status
     }
-    return userApiListRaw.map(api => {
-      const statusLabel = api.id == apiSourceSetting ? `[${getApiStatus()}]` : ''
+    return sortUserApiListByStatus(userApiListRaw, statusMap).map(api => {
+      const status = statusMap[api.id]
+      const disabled = status ? !status.usable : false
+      const infoLabel = status?.speedMs != null ? `[${formatSourceSpeed(t, status.speedMs)}]` : ''
+      const errorLabel = status?.lastError
+        ? `[${t('setting_basic_source_fail', { reason: formatSourceFailReason(t, status.lastError) })}]`
+        : ''
+      const statusLabel = api.id == apiSourceSetting && !errorLabel ? `[${getApiStatus()}]` : ''
       return {
         id: api.id,
         name: api.name,
         label: `${api.name}${statusLabel}`,
         desc: [/^\d/.test(api.version) ? `v${api.version}` : api.version].filter(Boolean).join(', '),
         statusLabel,
-        // status: apiStatus.status,
-        // message: apiStatus.message,
-        // disabled: false,
+        infoLabel,
+        errorLabel,
+        disabled,
       }
     })
-  }, [userApiListRaw, apiStatus, apiSourceSetting, t])
+  }, [userApiListRaw, statusMap, apiStatus, apiSourceSetting, t])
 
   const modalRef = useRef<UserApiEditModalType>(null)
   const handleShow = () => {
@@ -102,7 +119,19 @@ export default memo(() => {
           list.map(({ id, name }) => <Item name={name} id={id} key={id} change={setApiSourceId} />)
         }
         {
-          userApiList.map(({ id, name, desc, statusLabel }) => <Item name={name} desc={desc} statusLabel={statusLabel} id={id} key={id} change={setApiSourceId} />)
+          userApiList.map(({ id, name, desc, statusLabel, infoLabel, errorLabel, disabled }) => (
+            <Item
+              key={id}
+              id={id}
+              name={name}
+              desc={desc}
+              statusLabel={statusLabel}
+              infoLabel={infoLabel}
+              errorLabel={errorLabel}
+              disabled={disabled}
+              change={setApiSourceId}
+            />
+          ))
         }
       </View>
       <View style={styles.btn}>

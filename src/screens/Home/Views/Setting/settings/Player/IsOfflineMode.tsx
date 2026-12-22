@@ -5,21 +5,19 @@ import { createStyle } from '@/utils/tools'
 import { useSettingValue } from '@/store/setting/hook'
 import { useI18n } from '@/lang'
 import { updateSetting } from '@/core/common'
-import { refreshTheme } from '@/core/theme'
 
 import CheckBoxItem from '../../components/CheckBoxItem'
 
 export default memo(() => {
   const t = useI18n()
-  const darkTheme = useSettingValue('car.darkTheme')
-  const setDarkTheme = (darkTheme: boolean) => {
-    updateSetting({ 'car.darkTheme': darkTheme })
-    void refreshTheme()
+  const offlineMode = useSettingValue('player.offlineMode')
+  const setOfflineMode = (offlineMode: boolean) => {
+    updateSetting({ 'player.offlineMode': offlineMode })
   }
 
   return (
     <View style={styles.content}>
-      <CheckBoxItem check={darkTheme} label={t('setting_car_dark_theme')} onChange={setDarkTheme} />
+      <CheckBoxItem check={offlineMode} label={t('setting_play_offline_mode')} onChange={setOfflineMode} />
     </View>
   )
 })

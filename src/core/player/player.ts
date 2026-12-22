@@ -28,8 +28,8 @@ import { checkIgnoringBatteryOptimization, checkNotificationPermission, debounce
 import { LIST_IDS } from '@/config/constant'
 import { addListMusics, removeListMusics } from '@/core/list'
 import { addDislikeInfo } from '@/core/dislikeList'
-import { isSavePlayTimeEnabled } from '@/core/car'
 import { getRememberedToggledMusicInfo } from '@/core/carSources'
+import { isAutoSourceSwitching, switchSourceForPlayError } from '@/core/carSourceSwitch'
 
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
 
@@ -151,6 +151,18 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
     console.log(err)
     setStatusText(err.message as string)
     global.app_event.error()
+    if (playerState.playMusicInfo.musicInfo === musicInfo) {
+      // 正在换源时不再叠加触发，避免误切下一首
+      if (isAutoSourceSwitching()) return
+      // 获取歌曲失败时先尝试自动换源，换源也失败后再延迟切换下一首
+      void switchSourceForPlayError(musicInfo).then((switched) => {
+        if (switched || playerState.playMusicInfo.musicInfo !== musicInfo) return
+        addDelayNextTimeout()
+      }).catch(() => {
+        if (playerState.playMusicInfo.musicInfo === musicInfo) addDelayNextTimeout()
+      })
+      return
+    }
     addDelayNextTimeout()
   }).finally(() => {
     if (musicInfo === playerState.playMusicInfo.musicInfo) {
@@ -166,7 +178,7 @@ const handleRestorePlay = async(restorePlayInfo: LX.Player.SavedPlayInfo) => {
   if (!musicInfo) return
 
   setTimeout(() => {
-    global.app_event.setProgress(isSavePlayTimeEnabled() ? restorePlayInfo.time : 0, restorePlayInfo.maxTime)
+    global.app_event.setProgress(settingState.setting['player.isSavePlayTime'] ? restorePlayInfo.time : 0, restorePlayInfo.maxTime)
   })
 
   const playMusicInfo = playerState.playMusicInfo

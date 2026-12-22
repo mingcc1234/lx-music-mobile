@@ -1,5 +1,5 @@
 import { addListMusics, getListMusics, removeListMusics, removeUserList, setFetchingListStatus, updateListMusics } from '@/core/list'
-import { confirmDialog, handleReadFile, handleSaveFile, showImportTip, toast } from '@/utils/tools'
+import { clipboardWriteText, confirmDialog, formatMusicName, handleReadFile, handleSaveFile, showImportTip, toast } from '@/utils/tools'
 import syncSourceList from '@/core/syncSourceList'
 import { log } from '@/utils/log'
 import { filterFileName, filterMusicList, formatPlayTime2, toNewMusicInfo } from '@/utils'
@@ -76,6 +76,20 @@ export const handleExport = (listInfo: LX.List.MyListInfo, path: string) => {
     log.error(err.message)
     toast(global.i18n.t('setting_backup_part_export_list_tip_failed') + ': ' + (err.message as string))
   })
+}
+
+export const handleCopyListNames = async(listInfo: LX.List.MyListInfo) => {
+  const list = await getListMusics(listInfo.id)
+  if (!list.length) {
+    toast(global.i18n.t('list_copy_names_empty_tip'))
+    return
+  }
+  const format = settingState.setting['download.fileName']
+  const text = list.map(({ name, singer }) => {
+    return singer ? formatMusicName(format, name, singer) : name
+  }).join('\n')
+  clipboardWriteText(text)
+  toast(global.i18n.t('list_copy_names_tip', { total: list.length }))
 }
 
 export const handleSync = (listInfo: LX.List.UserListInfo) => {

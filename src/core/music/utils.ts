@@ -14,11 +14,14 @@ import {
   beginMusicUrlRequest,
   endMusicUrlRequest,
   recordActiveBuiltinSourceFailure,
+  recordActiveBuiltinSourceSuccess,
   rememberToggledMusicInfo,
   trySamePlatformSourceSwitch,
+  waitForSourceProbeIdle,
 } from '@/core/carSources'
 import BackgroundTimer from 'react-native-background-timer'
 import { apis } from '@/utils/musicSdk/api-source'
+import { checkMusicUrlPlayable } from './urlCheck'
 
 
 const getOtherSourcePromises = new Map()
@@ -249,6 +252,7 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
   quality: LX.Quality
   isFromCache: boolean
 }> => {
+  await waitForSourceProbeIdle()
   if (!await global.lx.apiInitPromise[0]) throw new Error('source init failed')
 
   let musicInfo: LX.Music.MusicInfoOnline | null = null
@@ -278,7 +282,8 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
   }
   // retryedSource.includes(musicInfo.source)
   // eslint-disable-next-line @typescript-eslint/promise-function-async
-  return reqPromise.then(({ url, type }: { url: string, type: LX.Quality }) => {
+  return reqPromise.then(async({ url, type }: { url: string, type: LX.Quality }) => {
+    if (!await checkMusicUrlPlayable(url)) throw new Error('unplayable url')
     return { musicInfo, url, quality: type, isFromCache: false }
     // eslint-disable-next-line @typescript-eslint/promise-function-async
   }).catch((err: any) => {
@@ -305,21 +310,17 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
 }> => {
   // console.log(musicInfo.source)
   const targetQuality = quality ?? getPlayQuality(settingState.setting['player.playQuality'], musicInfo)
-
-  const fetchMusicUrl = async() => {
-    beginMusicUrlRequest()
-    let ready: boolean
-    try {
-      ready = await global.lx.apiInitPromise[0]
-    } finally {
-      endMusicUrlRequest()
-    }
+  beginMusicUrlRequest()
+  try {
+    const startedAt = Date.now()
+    await waitForSourceProbeIdle()
+    const ready = await global.lx.apiInitPromise[0]
     if (!ready) throw new Error('source init failed')
-    return musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), targetQuality).promise as Promise<{ url: string, type: LX.Quality }>
-  }
-  return fetchMusicUrl().then(({ url, type }) => {
+    const { url, type } = await musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), targetQuality).promise as { url: string, type: LX.Quality }
+    if (!await checkMusicUrlPlayable(url)) throw new Error('unplayable url')
+    void recordActiveBuiltinSourceSuccess(settingState.setting['common.apiSource'], Date.now() - startedAt)
     return { musicInfo, url, quality: type, isFromCache: false }
-  }).catch(async(err: any) => {
+  } catch (err: any) {
     console.log(err)
     if (!allowToggleSource || err.message == requestMsg.tooManyRequests) throw err
     // 当前使用的内置音源获取歌曲失败时，记录原因并自动停用
@@ -329,25 +330,24 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
     const samePlatformSource = await trySamePlatformSourceSwitch({ musicInfo, quality, isRefresh }).catch(() => null)
     if (samePlatformSource) return samePlatformSource
     // L2：失败后再走原有跨平台搜索匹配换源
-    // eslint-disable-next-line @typescript-eslint/promise-function-async
-    return getOtherSource(musicInfo).then(otherSource => {
-      // console.log('find otherSource', otherSource.length)
-      if (otherSource.length) {
-        const candidates = isCarModeActive() ? otherSource.slice(0, 2) : [...otherSource]
-        return getOnlineOtherSourceMusicUrl({
-          musicInfos: candidates,
-          onToggleSource,
-          quality,
-          isRefresh,
-          retryedSource: [musicInfo.source],
-        }).then((result) => {
-          void rememberToggledMusicInfo(musicInfo, result.musicInfo)
-          return result
-        })
-      }
-      throw err
-    })
-  })
+    const otherSource = await getOtherSource(musicInfo)
+    // console.log('find otherSource', otherSource.length)
+    if (otherSource.length) {
+      const candidates = isCarModeActive() ? otherSource.slice(0, 2) : [...otherSource]
+      const result = await getOnlineOtherSourceMusicUrl({
+        musicInfos: candidates,
+        onToggleSource,
+        quality,
+        isRefresh,
+        retryedSource: [musicInfo.source],
+      })
+      void rememberToggledMusicInfo(musicInfo, result.musicInfo)
+      return result
+    }
+    throw err
+  } finally {
+    endMusicUrlRequest()
+  }
 }
 
 
