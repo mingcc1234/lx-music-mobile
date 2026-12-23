@@ -1,8 +1,7 @@
-import { addTempPlayList } from '@/core/player/tempPlayList'
-import { playNext } from '@/core/player/player'
+import { switchMusicInPlace } from '@/core/player/player'
+import { setStatusText } from '@/core/player/playStatus'
 import playerState from '@/store/player/state'
 import { toast } from '@/utils/tools'
-import { LIST_IDS } from '@/config/constant'
 import {
   findAccompanimentFor,
   findOriginalFor,
@@ -20,21 +19,14 @@ let switching = false
 
 export const isInstrumentalSwitching = () => switching
 
-const playTempMusic = async(musicInfo: LX.Player.PlayMusic, listId: string | null) => {
-  addTempPlayList([{
-    listId: listId ?? LIST_IDS.PLAY_LATER,
-    musicInfo,
-    isTop: true,
-    ktvOwnerId: playerState.playMusicInfo.ktvOwnerId,
-  }])
-  await playNext()
-}
-
 /**
- * 原曲/伴奏来回切换：切到伴奏后固定开启伴奏模式，后续切歌也保持伴奏；再次点击切回原曲并关闭伴奏模式
+ * 原曲/伴奏来回切换：保持当前播放进度无缝切换，不中断播放；
+ * 切到伴奏后固定开启伴奏模式，后续切歌也保持伴奏；再次点击切回原曲并关闭伴奏模式
+ * @param options.persistMode 是否在切换到伴奏后保持伴奏模式，默认 true
  */
-export const switchInstrumentalVersion = async(): Promise<boolean> => {
+export const switchInstrumentalVersion = async(options?: { persistMode?: boolean }): Promise<boolean> => {
   if (switching) return false
+  const persistMode = options?.persistMode !== false
   const playMusicInfo = playerState.playMusicInfo
   const currentMusic = playMusicInfo.musicInfo
   if (!currentMusic) {
@@ -48,7 +40,9 @@ export const switchInstrumentalVersion = async(): Promise<boolean> => {
   const currentIsAccompaniment = isAccompanimentName(getMusicName(currentMusic)) ||
     (active != null && active.accompaniment.id === currentId)
   const prevMode = isInstrumentalModeEnabled()
+  const switchingText = global.i18n.t(currentIsAccompaniment ? 'instrumental_switch_original_switching' : 'instrumental_switch_switching')
   try {
+    setStatusText(switchingText)
     if (currentIsAccompaniment) {
       toast(global.i18n.t('instrumental_switch_original_switching'), 'short')
       const matchedActive = active && active.accompaniment.id === currentId ? active : null
@@ -59,8 +53,13 @@ export const switchInstrumentalVersion = async(): Promise<boolean> => {
         toast(global.i18n.t('instrumental_switch_original_failed'), 'short')
         return false
       }
+      const switched = await switchMusicInPlace(original)
+      if (!switched) {
+        setInstrumentalModeEnabled(prevMode)
+        toast(global.i18n.t('instrumental_switch_original_failed'), 'short')
+        return false
+      }
       setInstrumentalModeEnabled(false)
-      await playTempMusic(original, matchedActive?.originalListId ?? listId)
       setActiveInstrumentalSwitch({
         original,
         originalListId: matchedActive?.originalListId ?? listId,
@@ -82,8 +81,13 @@ export const switchInstrumentalVersion = async(): Promise<boolean> => {
       toast(global.i18n.t('instrumental_switch_failed'), 'short')
       return false
     }
-    setInstrumentalModeEnabled(true)
-    await playTempMusic(accompaniment, listId)
+    const switched = await switchMusicInPlace(accompaniment)
+    if (!switched) {
+      setInstrumentalModeEnabled(prevMode)
+      toast(global.i18n.t('instrumental_switch_failed'), 'short')
+      return false
+    }
+    setInstrumentalModeEnabled(persistMode)
     setActiveInstrumentalSwitch({
       original: currentMusic,
       originalListId: listId,
@@ -98,6 +102,7 @@ export const switchInstrumentalVersion = async(): Promise<boolean> => {
     toast(global.i18n.t(currentIsAccompaniment ? 'instrumental_switch_original_failed' : 'instrumental_switch_failed'), 'short')
     return false
   } finally {
+    if (playerState.statusText === switchingText) setStatusText('')
     // eslint-disable-next-line require-atomic-updates
     switching = false
   }

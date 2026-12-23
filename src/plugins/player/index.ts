@@ -56,6 +56,7 @@ export {
 
 export {
   setResource,
+  setResourceSeamless,
   setPause,
   setPlay,
   setCurrentTime,

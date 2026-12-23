@@ -6,6 +6,7 @@ import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
 import QrCode from '@/components/common/QrCode'
 import { ProgressPlain } from '@/components/player/Progress'
+import OperationStatus from '@/components/player/OperationStatus'
 import TvButton from '@/components/tv/TvButton'
 import { TvFocusScope } from '@/components/tv/TvFocusScope'
 import { useIsPlay, usePlayerMusicInfo, useProgress, useTempPlayList } from '@/store/player/hook'
@@ -21,13 +22,13 @@ import { navigations } from '@/navigation'
 import commonState from '@/store/common/state'
 import { screenkeepAwake, screenUnkeepAwake } from '@/utils/nativeModules/utils'
 
-type TvModeType = LX.AppSetting['tv.mode']
+type TvModeType = LX.AppSetting['car.mode']
 
 const TV_MODE_ORDER: TvModeType[] = ['auto', 'on', 'off']
 const TV_MODE_LABEL_KEYS = {
-  auto: 'tv_mode_auto',
-  on: 'tv_mode_on',
-  off: 'tv_mode_off',
+  auto: 'setting_car_mode_auto',
+  on: 'setting_car_mode_on',
+  off: 'setting_car_mode_off',
 } as const
 
 /**
@@ -44,10 +45,15 @@ export default memo(({ componentId }: { componentId?: string }) => {
   const { width: winWidth, height: winHeight } = useWindowSize()
   const ktvMode = useSettingValue('tv.ktvMode')
   const qrOrder = useSettingValue('tv.qrOrder')
+  const remoteControl = useSettingValue('car.remoteControl')
+  const showPhoneQr = qrOrder || remoteControl
   const ktvOneSong = useSettingValue('tv.ktvOneSong')
   const ktvShowTime = useSettingValue('tv.ktvShowTime')
-  const tvMode = useSettingValue('tv.mode')
+  const tvMode = useSettingValue('car.mode')
   const serverUrl = useKtvServerUrl()
+  const qrUrl = serverUrl ? (qrOrder ? serverUrl : (remoteControl ? `${serverUrl}/remote` : '')) : ''
+  const qrTitleKey = qrOrder ? 'ktv_scan_title' : 'ktv_remote_title'
+  const qrTipKey = qrOrder ? 'ktv_scan_tip' : 'ktv_remote_tip'
   const [showSettings, setShowSettings] = useState(false)
   const [clockText, setClockText] = useState(() => {
     const now = new Date()
@@ -81,8 +87,8 @@ export default memo(({ componentId }: { componentId?: string }) => {
   }, [])
 
   useEffect(() => {
-    if (qrOrder) void refreshKtvServerUrl()
-  }, [qrOrder])
+    if (showPhoneQr) void refreshKtvServerUrl()
+  }, [showPhoneQr])
 
   useEffect(() => {
     if (!showSettings) return
@@ -109,7 +115,7 @@ export default memo(({ componentId }: { componentId?: string }) => {
   const cycleTvMode = () => {
     const index = TV_MODE_ORDER.indexOf(tvMode)
     const next = TV_MODE_ORDER[(index + 1) % TV_MODE_ORDER.length]
-    updateSetting({ 'tv.mode': next })
+    updateSetting({ 'car.mode': next })
   }
 
   const uiScale = Math.max(0.8, Math.min(2.2, Math.min(winWidth / 960, winHeight / 540)))
@@ -193,6 +199,9 @@ export default memo(({ componentId }: { componentId?: string }) => {
                 <Text size={singerSize} color={theme['c-font-label']} numberOfLines={1} style={{ marginTop: 6 }}>
                   {hasMusic ? musicInfo.singer : ''}
                 </Text>
+                <View style={{ height: Math.round(18 * uiScale), marginTop: Math.round(4 * uiScale), justifyContent: 'center' }}>
+                  <OperationStatus size={smallTextSize} />
+                </View>
                 {
                   hasMusic
                     ? (
@@ -279,17 +288,17 @@ export default memo(({ componentId }: { componentId?: string }) => {
               backgroundColor: theme['c-primary-alpha-900'],
               borderColor: theme['c-border-background'],
             }]}>
-              <Text size={sectionTitleSize} color={theme['c-primary']} style={styles.cardTitle}>{t('ktv_scan_title')}</Text>
+              <Text size={sectionTitleSize} color={theme['c-primary']} style={styles.cardTitle}>{t(qrTitleKey)}</Text>
               {
-                qrOrder
-                  ? serverUrl
+                showPhoneQr
+                  ? qrUrl
                     ? (
                         <>
                           <View style={styles.qrWrap}>
-                            <QrCode value={serverUrl} size={qrSize} quietZone={2} />
+                            <QrCode value={qrUrl} size={qrSize} quietZone={2} />
                           </View>
-                          <Text size={smallTextSize} color={theme['c-font-label']} numberOfLines={1} style={styles.qrAddress}>{serverUrl}</Text>
-                          <Text size={Math.round(11 * uiScale)} color={theme['c-font-label']} style={styles.qrTip}>{t('ktv_scan_tip')}</Text>
+                          <Text size={smallTextSize} color={theme['c-font-label']} numberOfLines={1} style={styles.qrAddress}>{qrUrl}</Text>
+                          <Text size={Math.round(11 * uiScale)} color={theme['c-font-label']} style={styles.qrTip}>{t(qrTipKey)}</Text>
                         </>
                       )
                     : <Text size={smallTextSize} color={theme['c-font-label']} style={styles.qrTip}>{t('ktv_scan_connecting')}</Text>

@@ -3,7 +3,15 @@ import settingState from '@/store/setting/state'
 
 let carInfo: CarInfo | null = null
 let carEnvironmentDetected = false
+let tvEnvironmentDetected = false
 let carBootLaunch = false
+
+/**
+ * 由电视模式初始化时同步电视大屏环境识别结果（供统一大屏模式判断使用）
+ */
+export const setTvEnvironmentDetected = (detected: boolean) => {
+  tvEnvironmentDetected = detected
+}
 
 /**
  * 判断是否为车机环境。
@@ -31,15 +39,24 @@ export const getCarInfoCache = () => carInfo
 
 export const isCarEnvironment = () => carEnvironmentDetected
 
+export const isTvEnvironmentDetected = () => tvEnvironmentDetected
+
 /**
  * 本次启动是否由车机开机自启广播拉起
  */
 export const isCarBootLaunch = () => carBootLaunch
 
 /**
- * 当前是否启用（或自动进入）车机模式
+ * 当前是否启用（或自动进入）统一的大屏模式（车机 / 电视）
+ */
+export const isBigScreenModeActive = (): boolean => {
+  const mode = settingState.setting['car.mode']
+  return mode === 'on' || (mode === 'auto' && (carEnvironmentDetected || tvEnvironmentDetected))
+}
+
+/**
+ * 当前是否启用（或自动进入）大屏模式中的车机界面/车机集成能力
  */
 export const isCarModeActive = (): boolean => {
-  const mode = settingState.setting['car.mode']
-  return mode === 'on' || (mode === 'auto' && carEnvironmentDetected)
+  return isBigScreenModeActive() && (carEnvironmentDetected || !tvEnvironmentDetected)
 }

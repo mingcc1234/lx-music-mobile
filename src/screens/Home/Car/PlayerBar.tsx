@@ -17,6 +17,7 @@ import PlayModeSelectBtn from '@/components/player/PlayModeSelectBtn'
 import { usePhoneMusicPlayback } from '@/store/phoneMusic/hook'
 import { sendPhoneMusicCommand } from '@/core/phoneMusic'
 import { useI18n } from '@/lang'
+import OperationStatus from '@/components/player/OperationStatus'
 
 const ControlBtn = ({ icon, size, onPress, primary = false }: {
   icon: string
@@ -58,7 +59,7 @@ export default memo(() => {
   const phoneMusic = usePhoneMusicPlayback()
   const isPhoneMode = phoneMusic.active
 
-  const barHeight = Math.max(Math.min(winHeight * 0.17, 124), 84)
+  const barHeight = Math.max(Math.min(winHeight * 0.17, 124), 98)
   const picSize = Math.max(barHeight - 20, 56)
   const btnSize = Math.max(Math.min(barHeight * 0.64, 82), 52)
 
@@ -132,6 +133,7 @@ export default memo(() => {
           <Text numberOfLines={1} size={16} color={theme['c-font']}>{title || '-'}</Text>
           <Text numberOfLines={1} size={13} color={theme['c-font-label']} style={styles.singer}>{singer}</Text>
         </TouchableOpacity>
+        <OperationStatus size={11} style={styles.status} />
         <View style={styles.progressRow}>
           {
             showTime
@@ -200,6 +202,9 @@ const styles = StyleSheet.create({
   },
   singer: {
     marginTop: 2,
+  },
+  status: {
+    marginTop: 1,
   },
   progressRow: {
     flexDirection: 'row',

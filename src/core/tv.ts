@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getTvInfo, type TvInfo } from '@/utils/nativeModules/tv'
+import { isBigScreenModeActive, setTvEnvironmentDetected } from '@/core/car'
 import settingState from '@/store/setting/state'
 
 let tvInfo: TvInfo | null = null
@@ -21,6 +22,7 @@ export const isTvEnvironmentInfo = (info: TvInfo | null): boolean => {
 export const initTv = async() => {
   tvInfo = await getTvInfo()
   tvEnvironmentDetected = isTvEnvironmentInfo(tvInfo)
+  setTvEnvironmentDetected(tvEnvironmentDetected)
   return tvEnvironmentDetected
 }
 
@@ -29,11 +31,10 @@ export const getTvInfoCache = () => tvInfo
 export const isTvEnvironment = () => tvEnvironmentDetected
 
 /**
- * 当前是否启用（或自动进入）电视大屏模式
+ * 当前是否启用（或自动进入）大屏模式中的电视大屏界面
  */
 export const isTvModeActive = (): boolean => {
-  const mode = settingState.setting['tv.mode']
-  return mode === 'on' || (mode === 'auto' && tvEnvironmentDetected)
+  return isBigScreenModeActive() && tvEnvironmentDetected
 }
 
 /**
@@ -48,7 +49,7 @@ export const useTvMode = () => {
 
   useEffect(() => {
     const handleUpdate = (keys: Array<keyof LX.AppSetting>) => {
-      if (!keys.includes('tv.mode')) return
+      if (!keys.includes('car.mode')) return
       setTvMode(isTvModeActive())
     }
     global.state_event.on('configUpdated', handleUpdate)

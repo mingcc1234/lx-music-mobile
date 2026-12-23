@@ -1,6 +1,6 @@
 import TrackPlayer, { Capability, Event, RepeatMode, State } from 'react-native-track-player'
 import BackgroundTimer from 'react-native-background-timer'
-import { playMusic as handlePlayMusic } from './playList'
+import { playMusic as handlePlayMusic, replaceTrackSeamless as handleReplaceTrackSeamless } from './playList'
 import { existsFile, moveFile, privateStorageDirectoryPath, temporaryDirectoryPath } from '@/utils/fs'
 import { toast } from '@/utils/tools'
 import { cancelVolumeFade, pauseWithFade, playWithFade } from './volumeFade'
@@ -153,6 +153,10 @@ const playMusic = ((fn: (musicInfo: LX.Player.PlayMusic, url: string, time: numb
 
 export const setResource = (musicInfo: LX.Player.PlayMusic, url: string, duration?: number) => {
   playMusic(musicInfo, url, duration ?? 0)
+}
+
+export const setResourceSeamless = async(musicInfo: LX.Player.PlayMusic, url: string, time: number, shouldPlay: boolean) => {
+  await handleReplaceTrackSeamless(musicInfo, url, time, shouldPlay)
 }
 
 export const setPlay = async() => playWithFade()

@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#ffffff">
+<title>LX Music · K歌点歌</title>
+<style>
+:root{
+  --bg:rgb(255,255,255);
+  --card:rgb(235,246,240);
+  --card2:rgb(225,241,233);
+  --card3:rgb(214,236,225);
+  --text:rgb(45,55,50);
+  --sub:rgb(135,148,141);
+  --primary:rgb(77,175,124);
+  --primary-dark:rgb(58,148,101);
+  --on-primary:rgb(16,22,18);
+  --border:rgba(77,175,124,0.30);
+  --line:rgba(77,175,124,0.16);
+  --primary-soft:rgba(77,175,124,0.20);
+  --primary-faint:rgba(77,175,124,0.10);
+  --danger:#d64541;
+  --danger-soft:rgba(214,69,65,0.10);
+  --info:#3f76ad;
+  --info-soft:rgba(63,118,173,0.10);
+  --warn:#a9761d;
+  --warn-soft:rgba(231,170,54,0.14);
+  --favorite:#cf9318;
+  --favorite-off:#b9c0c7;
+  --shadow:rgba(31,61,45,0.10);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg);
+  color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+  padding-bottom:calc(142px + env(safe-area-inset-bottom));
+}
+button{
+  font-family:inherit;
+  cursor:pointer;
+  -webkit-user-select:none;
+  user-select:none;
+  transition:transform .08s ease, background-color .16s ease, border-color .16s ease, color .16s ease, opacity .16s ease;
+}
+button:active{transform:scale(.97);opacity:.9}
+button:disabled{opacity:.45}
+input{font-family:inherit}
+ul{list-style:none;margin:0;padding:0}
+
+/* 顶部正在播放 */
+.topbar{
+  position:sticky;
+  top:0;
+  z-index:30;
+  background:linear-gradient(180deg,var(--card) 0%,var(--bg) 100%);
+  border-bottom:1px solid var(--line);
+  box-shadow:0 2px 14px var(--shadow);
+  padding:12px 14px 10px;
+}
+.now-row{display:flex;align-items:center;gap:10px}
+.now-art{
+  width:46px;height:46px;flex:none;border-radius:15px;
+  background:linear-gradient(135deg,var(--primary-soft),var(--primary-faint));
+  color:var(--primary);
+  display:flex;align-items:center;justify-content:center;
+  font-size:22px;font-weight:700;
+  box-shadow:0 4px 10px var(--primary-faint);
+}
+.now-info{flex:1;min-width:0}
+.now-title{font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.now-singer{font-size:12px;color:var(--sub);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nick-btn{
+  flex:none;max-width:32vw;height:36px;padding:0 13px;border-radius:18px;
+  border:1px solid var(--line);background:var(--card2);color:var(--text);
+  font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.progress-row{display:flex;align-items:center;gap:8px;margin-top:9px}
+.progress-row .time{font-size:11px;color:var(--sub);min-width:34px;text-align:center;font-variant-numeric:tabular-nums}
+.progress{flex:1;height:5px;background:var(--card2);border-radius:3px;overflow:hidden}
+#progressBar{height:100%;width:0;background:linear-gradient(90deg,var(--primary),var(--primary-dark));border-radius:3px;transition:width .15s linear}
+
+/* 内容区 */
+main{padding:12px 14px 20px;max-width:820px;margin:0 auto}
+.panel{display:block}
+.panel.hidden,.hidden{display:none}
+.card,.discover-card{
+  background:var(--card);
+  border:1px solid var(--line);
+  border-radius:22px;
+  padding:14px;
+  margin-bottom:12px;
+  box-shadow:0 4px 16px var(--shadow);
+}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 12px}
+.section-head h2{font-size:15px;margin:0;font-weight:700;display:flex;align-items:center;gap:7px;min-width:0}
+.section-head h2::before{content:'';width:4px;height:16px;border-radius:3px;background:linear-gradient(180deg,var(--primary),var(--primary-dark));flex:none}
+.section-sub{font-size:12px;color:var(--sub);flex:none}
+
+/* 搜索框 */
+.order-search{display:flex;gap:8px;margin-bottom:12px}
+.search-box{
+  flex:1;min-width:0;display:flex;align-items:center;gap:6px;
+  height:48px;border-radius:16px;border:1px solid var(--line);
+  background:var(--card);padding:0 12px;box-shadow:0 2px 10px var(--shadow);
+}
+.search-box:focus-within{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-faint)}
+.search-ico{font-size:15px;opacity:.7;flex:none}
+.search-box input{flex:1;min-width:0;height:100%;border:0;background:transparent;outline:none;color:var(--text);font-size:16px}
+.search-box input::placeholder{color:var(--sub)}
+.search-go{
+  width:68px;height:48px;border-radius:16px;border:0;
+  background:linear-gradient(135deg,var(--primary),var(--primary-dark));
+  color:var(--on-primary);font-weight:700;font-size:15px;
+  box-shadow:0 4px 12px var(--primary-soft);
+}
+
+/* 分类点歌 */
+.category-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.category-item{
+  height:72px;border-radius:16px;border:1px solid var(--line);
+  background:linear-gradient(160deg,var(--card2),var(--card));
+  color:var(--text);font-size:12px;font-weight:500;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;
+  padding:0 2px;
+}
+.category-item .emoji{font-size:22px;line-height:24px}
+.category-item:active{border-color:var(--primary);background:var(--primary-soft)}
+
+/* 热门榜单 */
+.board-source-tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:10px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.board-source-tabs::-webkit-scrollbar{display:none}
+.board-source-tabs button{
+  flex:none;height:28px;padding:0 12px;border-radius:14px;
+  border:1px solid var(--line);background:transparent;color:var(--sub);font-size:12px;white-space:nowrap;
+}
+.board-source-tabs button.active{background:var(--primary-soft);border-color:var(--primary);color:var(--primary);font-weight:700}
+.board-cards{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 4px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.board-cards::-webkit-scrollbar{display:none}
+.board-card{
+  flex:none;width:104px;min-height:72px;border-radius:16px;
+  border:1px solid var(--line);
+  background:linear-gradient(150deg,var(--primary-soft),var(--primary-faint));
+  color:var(--text);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  padding:8px 4px;
+}
+.board-card .board-ico{font-size:20px;line-height:22px}
+.board-card .board-name{font-size:12px;font-weight:600;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.board-card.active{border-color:var(--primary);background:linear-gradient(150deg,var(--primary),var(--primary-dark));color:var(--on-primary)}
+.hint{color:var(--sub);font-size:12px;line-height:18px;margin:6px 2px 2px}
+
+/* 歌曲列表 */
+.song-list{padding:0}
+.song-row{
+  display:flex;align-items:center;gap:10px;
+  padding:10px 12px;border-radius:16px;
+  background:var(--card2);border:1px solid transparent;
+  margin-bottom:8px;
+}
+.song-row:last-child{margin-bottom:0}
+.song-idx{
+  width:26px;height:26px;border-radius:9px;flex:none;
+  background:var(--primary-faint);color:var(--primary);
+  display:flex;align-items:center;justify-content:center;
+  font-size:12px;font-weight:700;
+}
+.song-info{flex:1;min-width:0}
+.song-name{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.song-meta{font-size:12px;color:var(--sub);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{
+  display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;
+  background:var(--primary-soft);color:var(--primary);
+  font-size:10px;font-weight:600;vertical-align:1px;
+}
+.badge.mine{background:var(--warn-soft);color:var(--warn)}
+.badge.inst{background:var(--info-soft);color:var(--info)}
+.song-actions{display:flex;gap:6px;flex:none;align-items:center}
+.btn-add,.btn-inst,.btn-ghost,.btn-remove,.btn-top{
+  height:36px;padding:0 12px;border-radius:12px;font-size:13px;
+  border:1px solid var(--line);background:var(--card);color:var(--text);white-space:nowrap;
+}
+.btn-add{
+  border:0;font-weight:700;
+  background:linear-gradient(135deg,var(--primary),var(--primary-dark));
+  color:var(--on-primary);box-shadow:0 4px 10px var(--primary-soft);
+}
+.btn-inst{background:var(--info-soft);border-color:transparent;color:var(--info);font-weight:600}
+.btn-remove{height:34px;padding:0 11px;border-radius:11px;font-size:12px;background:var(--danger-soft);border-color:transparent;color:var(--danger)}
+.btn-top{height:34px;padding:0 11px;border-radius:11px;font-size:12px;background:var(--warn-soft);border-color:transparent;color:var(--warn)}
+.btn-ghost{height:34px;padding:0 10px;border-radius:11px;font-size:12px}
+.btn-fav{border:0;background:transparent;color:var(--favorite);font-size:20px;width:34px;height:36px;padding:0}
+.btn-fav.off{color:var(--favorite-off)}
+.empty{color:var(--sub);font-size:13px;text-align:center;padding:18px 0;line-height:20px}
+
+/* 搜索结果页 */
+.result-head{display:flex;align-items:center;gap:10px;margin:0 0 10px}
+.back-chip{
+  flex:none;height:38px;padding:0 12px;border-radius:13px;
+  border:1px solid var(--line);background:var(--card);color:var(--text);
+  font-size:13px;font-weight:600;
+}
+.result-head-info{flex:1;min-width:0}
+.result-head-info h2{margin:0;font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.result-sub{display:block;font-size:12px;color:var(--sub);margin-top:3px;line-height:16px}
+
+/* 已点页 */
+.count-pill{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:22px;height:20px;padding:0 7px;border-radius:10px;
+  background:var(--primary-soft);color:var(--primary);font-size:11px;font-weight:700;
+}
+.queue-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.queue-toolbar button{
+  height:34px;padding:0 13px;border-radius:11px;
+  border:1px solid var(--line);background:var(--card2);color:var(--text);font-size:13px;font-weight:500;
+}
+.queue-toolbar button.on{
+  background:linear-gradient(135deg,var(--primary),var(--primary-dark));
+  border-color:transparent;color:var(--on-primary);font-weight:700;
+  box-shadow:0 3px 8px var(--primary-soft);
+}
+
+/* 遥控页 */
+.remote-transport{display:flex;align-items:center;justify-content:center;gap:28px;padding:8px 0 20px}
+.remote-side{
+  display:flex;flex-direction:column;align-items:center;gap:7px;
+  border:0;background:transparent;color:var(--text);font-size:12px;font-weight:500;padding:0;
+}
+.remote-side .round{
+  width:54px;height:54px;border-radius:50%;
+  background:var(--card2);border:1px solid var(--line);
+  display:flex;align-items:center;justify-content:center;font-size:20px;
+}
+.remote-play-btn{
+  width:86px;height:86px;border-radius:50%;border:0;
+  background:linear-gradient(135deg,var(--primary),var(--primary-dark));
+  color:var(--on-primary);font-size:17px;font-weight:700;
+  box-shadow:0 8px 20px var(--primary-soft);
+}
+.remote-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.remote-tile{
+  min-height:58px;border-radius:16px;border:1px solid var(--line);
+  background:var(--card2);color:var(--text);font-size:14px;font-weight:600;
+  display:flex;align-items:center;justify-content:center;gap:7px;padding:6px;
+}
+.remote-tile .tile-ico{font-size:18px}
+.remote-tile.active{background:var(--primary-soft);border-color:var(--primary);color:var(--primary)}
+.volume-panel{display:flex;align-items:center;gap:10px;margin-top:12px;padding:12px 14px;border-radius:16px;border:1px solid var(--line);background:var(--card2)}
+.volume-ico{font-size:18px;flex:none}
+.volume-slider{
+  -webkit-appearance:none;appearance:none;flex:1;min-width:0;height:6px;border-radius:3px;outline:none;
+  background:linear-gradient(90deg,var(--primary) var(--vol,100%),var(--card3) var(--vol,100%));
+  accent-color:var(--primary);
+}
+.volume-slider::-webkit-slider-thumb{
+  -webkit-appearance:none;width:20px;height:20px;border-radius:50%;
+  background:var(--primary);border:3px solid var(--bg);box-shadow:0 2px 6px var(--shadow);
+}
+.volume-slider::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--primary);border:2px solid var(--bg)}
+.volume-value{flex:none;min-width:40px;text-align:right;font-size:13px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
+.cheer-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cheer-grid button{
+  height:60px;border-radius:16px;border:1px solid var(--line);
+  background:var(--card2);color:var(--text);font-size:14px;font-weight:600;
+  display:flex;align-items:center;justify-content:center;gap:8px;
+}
+.cheer-grid button .cheer-emoji{font-size:22px}
+.cheer-grid button:active{background:var(--primary-soft);border-color:var(--primary)}
+
+/* 底部固定播放条 + 导航 */
+.bottom-bar{
+  position:fixed;left:0;right:0;bottom:0;z-index:40;
+  background:var(--bg);
+  border-top:1px solid var(--line);
+  box-shadow:0 -4px 18px var(--shadow);
+}
+.player-dock{display:flex;gap:8px;padding:9px 10px 7px}
+.dock-btn{
+  flex:1;height:52px;border-radius:16px;
+  border:1px solid var(--line);background:var(--card);color:var(--text);
+  font-size:14px;font-weight:600;padding:0 4px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.dock-btn.primary{
+  flex:1.2;border:0;
+  background:linear-gradient(135deg,var(--primary),var(--primary-dark));
+  color:var(--on-primary);font-weight:700;font-size:15px;
+  box-shadow:0 4px 12px var(--primary-soft);
+}
+.dock-btn.active{background:var(--primary-soft);border-color:var(--primary);color:var(--primary)}
+.tabbar{
+  display:flex;border-top:1px solid var(--line);
+  padding:0 4px env(safe-area-inset-bottom);
+  background:var(--bg);
+}
+.tabbar .tab{
+  flex:1;height:56px;background:none;border:0;color:var(--sub);
+  font-size:12px;font-weight:500;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+}
+.tabbar .tab .tab-ico{font-size:18px;line-height:20px;padding:1px 10px;border-radius:10px}
+.tabbar .tab.active{color:var(--primary);font-weight:700}
+.tabbar .tab.active .tab-ico{background:var(--primary-soft)}
+.tab-count{display:inline-block;min-width:16px;padding:0 4px;border-radius:8px;background:var(--primary-soft);color:var(--primary);font-size:10px;font-weight:700;line-height:15px}
+
+.toast{
+  position:fixed;left:50%;bottom:calc(146px + env(safe-area-inset-bottom));
+  transform:translateX(-50%);
+  background:rgba(0,0,0,.82);color:#fff;
+  padding:10px 18px;border-radius:22px;font-size:14px;max-width:86vw;text-align:center;
+  opacity:0;pointer-events:none;transition:opacity .2s;z-index:99;
+}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="now-row">
+    <div class="now-art">♪</div>
+    <div class="now-info">
+      <div class="now-title" id="nowTitle">等待播放...</div>
+      <div class="now-singer" id="nowSinger">LX Music K歌点歌</div>
+    </div>
+    <button class="nick-btn" id="nickBtn" onclick="editNickname()">设置昵称</button>
+  </div>
+  <div class="progress-row">
+    <span class="time" id="nowTime">00:00</span>
+    <div class="progress"><div id="progressBar"></div></div>
+    <span class="time" id="maxTime">00:00</span>
+  </div>
+</header>
+
+<main>
+  <section class="panel" id="panel-order">
+    <div class="order-search">
+      <div class="search-box">
+        <span class="search-ico">🔍</span>
+        <input id="q" type="search" placeholder="搜索歌名 / 歌手" autocomplete="off" onkeydown="if(event.key==='Enter')doSearch()">
+      </div>
+      <button class="search-go" onclick="doSearch()">搜索</button>
+    </div>
+
+    <div id="orderHome" class="order-home">
+      <div class="discover-card">
+        <div class="section-head"><h2>分类点歌</h2></div>
+        <div class="category-grid">
+          <button class="category-item" onclick="quickSearch('经典老歌')"><span class="emoji">🕰️</span><span>经典老歌</span></button>
+          <button class="category-item" onclick="quickSearch('情歌')"><span class="emoji">💖</span><span>情歌</span></button>
+          <button class="category-item" onclick="quickSearch('粤语')"><span class="emoji">🌃</span><span>粤语</span></button>
+          <button class="category-item" onclick="quickSearch('儿歌')"><span class="emoji">🧸</span><span>儿歌</span></button>
+          <button class="category-item" onclick="quickSearch('民谣')"><span class="emoji">🎸</span><span>民谣</span></button>
+          <button class="category-item" onclick="quickSearch('摇滚')"><span class="emoji">🤘</span><span>摇滚</span></button>
+          <button class="category-item" onclick="quickSearch('抖音热歌')"><span class="emoji">🔥</span><span>抖音热歌</span></button>
+          <button class="category-item" onclick="quickSearch('网络歌曲')"><span class="emoji">💻</span><span>网络歌曲</span></button>
+        </div>
+      </div>
+
+      <div id="favSection"></div>
+
+      <div class="discover-card" id="boardsCard">
+        <div class="section-head"><h2>热门榜单</h2></div>
+        <div id="boards"><div class="hint" style="margin:0">正在加载榜单...</div></div>
+      </div>
+    </div>
+
+    <div id="orderResults" class="order-results hidden">
+      <div class="result-head">
+        <button class="back-chip" onclick="showOrderHome()">← 点歌首页</button>
+        <div class="result-head-info">
+          <h2 id="listTitle">搜索结果</h2>
+          <span class="result-sub" id="searchStatus">搜索歌名、歌手，或从热门榜单点歌</span>
+        </div>
+      </div>
+      <div class="card" style="padding:12px">
+        <ul id="results" class="song-list"></ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel hidden" id="panel-queue">
+    <div class="card">
+      <div class="section-head"><h2>已点歌曲 <span class="count-pill" id="queueCount">0</span></h2></div>
+      <div class="queue-toolbar">
+        <button id="oneSongBtn" onclick="toggleOneSong()">轮流唱：关</button>
+        <button onclick="shuffleQueue()">随机打乱</button>
+        <button onclick="clearQueue()">清空</button>
+      </div>
+      <ul id="queue" class="song-list"></ul>
+    </div>
+    <div class="card">
+      <div class="section-head"><h2>已唱</h2></div>
+      <ul id="history" class="song-list"></ul>
+    </div>
+  </section>
+
+  <section class="panel hidden" id="panel-remote">
+    <div class="card">
+      <div class="remote-transport">
+        <button class="remote-side" onclick="cmd('prev')"><span class="round">⏮</span><span>上一首</span></button>
+        <button class="remote-play-btn" id="playBtn2" onclick="cmd('toggle')">播放</button>
+        <button class="remote-side" onclick="cmd('next')"><span class="round">⏭</span><span>下一首</span></button>
+      </div>
+      <div class="remote-grid">
+        <button class="remote-tile" onclick="cmd('restart')"><span class="tile-ico">↺</span><span>重唱</span></button>
+        <button class="remote-tile" id="instBtn" onclick="switchInstrumental()">切到伴奏</button>
+        <button class="remote-tile" onclick="cmd('volumeDown')"><span class="tile-ico">🔉</span><span>音量 -</span></button>
+        <button class="remote-tile" onclick="cmd('volumeUp')"><span class="tile-ico">🔊</span><span>音量 +</span></button>
+      </div>
+      <div class="volume-panel">
+        <span class="volume-ico">🔊</span>
+        <input class="volume-slider" id="volumeSlider" type="range" min="0" max="100" step="1" value="100" oninput="onVolumeInput(this.value)" onchange="onVolumeChange(this.value)">
+        <span class="volume-value" id="volumeValue">100%</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="section-head"><h2>喝彩互动</h2></div>
+      <div class="cheer-grid">
+        <button onclick="sendCheer('👏')"><span class="cheer-emoji">👏</span><span>鼓掌</span></button>
+        <button onclick="sendCheer('💐')"><span class="cheer-emoji">💐</span><span>献花</span></button>
+        <button onclick="sendCheer('❤️')"><span class="cheer-emoji">❤️</span><span>好听</span></button>
+        <button onclick="sendCheer('🎤')"><span class="cheer-emoji">🎤</span><span>一起唱</span></button>
+      </div>
+      <div class="hint">喝彩会显示在电视端K歌画面上</div>
+    </div>
+  </section>
+</main>
+
+<div class="bottom-bar">
+  <div class="player-dock">
+    <button class="dock-btn" onclick="cmd('prev')">上一首</button>
+    <button class="dock-btn primary" id="playBtn" onclick="cmd('toggle')">播放</button>
+    <button class="dock-btn" onclick="cmd('next')">下一首</button>
+    <button class="dock-btn" id="dockInstBtn" onclick="switchInstrumental()">切到伴奏</button>
+  </div>
+  <nav class="tabbar">
+    <button class="tab active" id="tabBtnOrder" onclick="switchTab('order')"><span class="tab-ico">🎤</span><span class="tab-label">点歌</span></button>
+    <button class="tab" id="tabBtnQueue" onclick="switchTab('queue')"><span class="tab-ico">🎵</span><span class="tab-label">已点 <span class="tab-count" id="tabQueueCount">0</span></span></button>
+    <button class="tab" id="tabBtnRemote" onclick="switchTab('remote')"><span class="tab-ico">🎛️</span><span class="tab-label">遥控</span></button>
+  </nav>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+var searchResults = [];
+var toastTimer = null;
+var instBusy = false;
+var eventsBusy = false;
+var stateVersion = '';
+var lastState = { queue: [], history: [], oneSong: false };
+var lastStateAt = 0;
+var playBaseNow = 0;
+var playBaseAt = 0;
+var playMax = 0;
+var playIsPlaying = false;
+var currentTab = 'order';
+var boardGroups = [];
+var activeBoardSourceIndex = 0;
+var activeBoardId = '';
+var favorites = [];
+var recents = [];
+var lastThemeSig = '';
+var volumeTimer = null;
+var volumeDragging = false;
+var orderReqSeq = 0;
+
+var clientId = '';
+var nickname = '';
+try {
+  clientId = localStorage.getItem('ktvClientId') || '';
+  if (!clientId) {
+    clientId = 'u' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+    localStorage.setItem('ktvClientId', clientId);
+  }
+  nickname = localStorage.getItem('ktvNickname') || '';
+  favorites = JSON.parse(localStorage.getItem('ktvFavorites') || '[]') || [];
+  recents = JSON.parse(localStorage.getItem('ktvRecents') || '[]') || [];
+} catch (e) {
+  if (!clientId) clientId = 'u' + Math.random().toString(36).slice(2, 10);
+  favorites = [];
+  recents = [];
+}
+
+function enc(s) { return encodeURIComponent(String(s == null ? '' : s)); }
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function toast(msg) {
+  var el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'toast show';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { el.className = 'toast'; }, 1800);
+}
+function post(url, data) {
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data || {})
+  }).then(function (r) { return r.json(); }).catch(function () { return { ok: false, error: 'network' }; });
+}
+function saveFavorites() {
+  try { localStorage.setItem('ktvFavorites', JSON.stringify(favorites.slice(0, 60))); } catch (e) {}
+}
+function saveRecents() {
+  try { localStorage.setItem('ktvRecents', JSON.stringify(recents.slice(0, 20))); } catch (e) {}
+}
+function parseTime(str) {
+  var parts = String(str || '0:00').split(':');
+  var total = 0;
+  for (var i = 0; i < parts.length; i++) total = total * 60 + (Number(parts[i]) || 0);
+  return total;
+}
+function fmtTime(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  var m = Math.floor(sec / 60);
+  var s = sec % 60;
+  return (m < 10 ? '0' + m : m) + ':' + (s < 10 ? '0' + s : s);
+}
+function applyTheme(t) {
+  if (!t) return;
+  var sig = JSON.stringify(t);
+  if (sig === lastThemeSig) return;
+  lastThemeSig = sig;
+  var style = document.documentElement.style;
+  var vars = {
+    '--bg': t.bg,
+    '--card': t.card,
+    '--card2': t.card2,
+    '--card3': t.card3,
+    '--text': t.text,
+    '--sub': t.sub,
+    '--primary': t.primary,
+    '--primary-dark': t.primaryDark,
+    '--on-primary': t.onPrimary,
+    '--border': t.border,
+    '--line': t.line,
+    '--primary-soft': t.primarySoft,
+    '--primary-faint': t.primaryFaint,
+    '--danger': t.danger,
+    '--danger-soft': t.dangerSoft,
+    '--info': t.info,
+    '--info-soft': t.infoSoft,
+    '--warn': t.warn,
+    '--warn-soft': t.warnSoft,
+    '--favorite': t.favorite,
+    '--favorite-off': t.favoriteOff,
+    '--shadow': t.cardShadow
+  };
+  for (var key in vars) {
+    if (vars[key] != null) style.setProperty(key, vars[key]);
+  }
+  document.documentElement.setAttribute('data-theme', t.isDark ? 'dark' : 'light');
+  style.colorScheme = t.isDark ? 'dark' : 'light';
+  var meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', t.bg);
+}
+function editNickname() {
+  var input = prompt('请输入你的昵称（最多16个字）', nickname || '');
+  if (input == null) return;
+  nickname = String(input).replace(/\s+/g, ' ').trim().slice(0, 16);
+  try { localStorage.setItem('ktvNickname', nickname); } catch (e) {}
+  renderNickname();
+  toast(nickname ? '昵称已设为：' + nickname : '已清除昵称');
+}
+function renderNickname() {
+  var el = document.getElementById('nickBtn');
+  el.textContent = nickname || '设置昵称';
+}
+function switchTab(tab) {
+  if (currentTab === tab) return;
+  currentTab = tab;
+  document.getElementById('tabBtnOrder').className = 'tab' + (tab === 'order' ? ' active' : '');
+  document.getElementById('tabBtnQueue').className = 'tab' + (tab === 'queue' ? ' active' : '');
+  document.getElementById('tabBtnRemote').className = 'tab' + (tab === 'remote' ? ' active' : '');
+  document.getElementById('panel-order').className = 'panel' + (tab === 'order' ? '' : ' hidden');
+  document.getElementById('panel-queue').className = 'panel' + (tab === 'queue' ? '' : ' hidden');
+  document.getElementById('panel-remote').className = 'panel' + (tab === 'remote' ? '' : ' hidden');
+  window.scrollTo(0, 0);
+}
+function showOrderResults() {
+  document.getElementById('orderHome').className = 'order-home hidden';
+  document.getElementById('orderResults').className = 'order-results';
+  window.scrollTo(0, 0);
+}
+function showOrderHome() {
+  orderReqSeq++;
+  document.getElementById('orderHome').className = 'order-home';
+  document.getElementById('orderResults').className = 'order-results hidden';
+  document.getElementById('q').value = '';
+  searchResults = [];
+  activeBoardId = '';
+  if (boardGroups.length) renderBoards();
+  window.scrollTo(0, 0);
+}
+
+function renderInstButtons() {
+  var text = instBusy ? '切换中...' : (lastState.instrumental ? '切到原声' : '切到伴奏');
+  var ib = document.getElementById('instBtn');
+  if (ib) {
+    ib.textContent = text;
+    ib.className = 'remote-tile' + (lastState.instrumental ? ' active' : '');
+  }
+  var db = document.getElementById('dockInstBtn');
+  if (db) {
+    db.textContent = text;
+    db.className = 'dock-btn' + (lastState.instrumental ? ' active' : '');
+  }
+}
+
+function applyVolumeUi(value) {
+  var slider = document.getElementById('volumeSlider');
+  var label = document.getElementById('volumeValue');
+  var v = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+  if (slider) {
+    slider.value = v;
+    slider.style.setProperty('--vol', v + '%');
+  }
+  if (label) label.textContent = v + '%';
+}
+function onVolumeInput(value) {
+  var v = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+  var slider = document.getElementById('volumeSlider');
+  if (slider) slider.style.setProperty('--vol', v + '%');
+  var label = document.getElementById('volumeValue');
+  if (label) label.textContent = v + '%';
+  lastState.volume = v;
+  if (volumeTimer) clearTimeout(volumeTimer);
+  volumeTimer = setTimeout(function () {
+    volumeTimer = null;
+    post('/api/volume', { value: v });
+  }, 120);
+}
+function onVolumeChange(value) {
+  var v = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+  lastState.volume = v;
+  if (volumeTimer) {
+    clearTimeout(volumeTimer);
+    volumeTimer = null;
+  }
+  post('/api/volume', { value: v });
+  setTimeout(function () { volumeDragging = false; }, 350);
+}
+
+function applyState(s) {
+  if (!s || !s.ok) return;
+  applyTheme(s.theme);
+  lastState = s;
+  lastStateAt = Date.now();
+  if (s.version) stateVersion = s.version;
+  var c = s.current;
+  playIsPlaying = !!(c && c.isPlay);
+  playBaseAt = Date.now();
+  playBaseNow = c ? parseTime(c.nowStr) : 0;
+  playMax = c ? parseTime(c.maxStr) : 0;
+
+  document.getElementById('nowTitle').textContent = c ? (c.name || '-') : '等待播放...';
+  var sub = c ? (c.singer || '') : 'LX Music K歌点歌';
+  if (c && c.ownerName) sub = (sub ? sub + ' · ' : '') + '演唱：' + c.ownerName;
+  document.getElementById('nowSinger').textContent = sub;
+  document.getElementById('playBtn').textContent = c && c.isPlay ? '暂停' : '播放';
+  document.getElementById('playBtn2').textContent = c && c.isPlay ? '暂停' : '播放';
+  renderInstButtons();
+  if (!volumeDragging) applyVolumeUi(typeof s.volume === 'number' ? s.volume : 100);
+
+  var ob = document.getElementById('oneSongBtn');
+  if (ob) {
+    ob.textContent = '轮流唱：' + (s.oneSong ? '开' : '关');
+    ob.className = s.oneSong ? 'on' : '';
+  }
+  document.getElementById('tabQueueCount').textContent = (s.queue || []).length;
+  renderQueue(s.queue || []);
+  renderHistory(s.history || []);
+  renderFavsAndRecents();
+  updateProgressDisplay();
+}
+function updateProgressDisplay() {
+  if (!lastState || !lastState.current) {
+    document.getElementById('progressBar').style.width = '0%';
+    document.getElementById('nowTime').textContent = '00:00';
+    document.getElementById('maxTime').textContent = '00:00';
+    return;
+  }
+  var now = playBaseNow;
+  if (playIsPlaying) {
+    now = Math.min(playMax, playBaseNow + (Date.now() - playBaseAt) / 1000);
+  }
+  var pct = playMax > 0 ? Math.max(0, Math.min(100, now / playMax * 100)) : 0;
+  document.getElementById('progressBar').style.width = pct + '%';
+  document.getElementById('nowTime').textContent = fmtTime(now);
+  document.getElementById('maxTime').textContent = fmtTime(playMax);
+}
+
+function renderQueue(q) {
+  document.getElementById('queueCount').textContent = q.length;
+  var el = document.getElementById('queue');
+  if (!q.length) {
+    el.innerHTML = '<li class="empty">还没有点歌，去「点歌」页搜索喜欢的歌曲吧</li>';
+    return;
+  }
+  el.innerHTML = q.map(function (item, i) {
+    var badges = '';
+    if (item.mine) badges += '<span class="badge mine">我点的</span>';
+    if (item.instrumental) badges += '<span class="badge inst">伴奏</span>';
+    var meta = [];
+    if (item.singer) meta.push(esc(item.singer));
+    if (item.ownerName) meta.push(esc(item.ownerName) + ' 点的');
+    var topBtn = i > 0 ? '<button class="btn-top" onclick="topQueue(' + i + ')">置顶</button>' : '';
+    return '<li class="song-row"><div class="song-idx">' + (i + 1) + '</div>' +
+      '<div class="song-info"><div class="song-name">' + esc(item.name) + badges + '</div>' +
+      '<div class="song-meta">' + meta.join(' · ') + '</div></div>' +
+      '<div class="song-actions">' + topBtn + '<button class="btn-remove" onclick="removeQueue(' + i + ')">移除</button></div></li>';
+  }).join('');
+}
+function renderHistory(h) {
+  var el = document.getElementById('history');
+  if (!h.length) {
+    el.innerHTML = '<li class="empty">还没有演唱记录</li>';
+    return;
+  }
+  el.innerHTML = h.map(function (item, i) {
+    var meta = [];
+    if (item.singer) meta.push(esc(item.singer));
+    if (item.ownerName) meta.push(esc(item.ownerName));
+    return '<li class="song-row"><div class="song-idx">' + (i + 1) + '</div>' +
+      '<div class="song-info"><div class="song-name">' + esc(item.name) + '</div>' +
+      '<div class="song-meta">' + meta.join(' · ') + '</div></div></li>';
+  }).join('');
+}
+
+function isFavorite(id) {
+  for (var i = 0; i < favorites.length; i++) if (favorites[i].id === id) return true;
+  return false;
+}
+function toggleFavorite(index) {
+  var s = searchResults[index];
+  if (!s) return;
+  if (isFavorite(s.id)) {
+    favorites = favorites.filter(function (item) { return item.id !== s.id; });
+    toast('已取消收藏');
+  } else {
+    favorites.unshift({ id: s.id, name: s.name, singer: s.singer || '' });
+    toast('已收藏：' + s.name);
+  }
+  saveFavorites();
+  renderMainList(searchResults, document.getElementById('listTitle').textContent, false);
+  renderFavsAndRecents();
+}
+function renderFavsAndRecents() {
+  var el = document.getElementById('favSection');
+  if (!el) return;
+  var html = '';
+  if (favorites.length) {
+    html += '<div class="discover-card"><div class="section-head"><h2>我的收藏</h2><span class="section-sub">' + favorites.length + ' 首</span></div><ul class="song-list">';
+    html += favorites.slice(0, 10).map(function (item, i) {
+      return '<li class="song-row"><div class="song-info"><div class="song-name">' + esc(item.name) + '</div>' +
+        '<div class="song-meta">' + esc(item.singer || '') + '</div></div>' +
+        '<div class="song-actions"><button class="btn-inst" onclick="quickOrder(' + i + ',true)">伴奏</button>' +
+        '<button class="btn-add" onclick="quickOrder(' + i + ',false)">点歌</button>' +
+        '<button class="btn-remove" onclick="removeFavorite(' + i + ')">删除</button></div></li>';
+    }).join('');
+    html += '</ul></div>';
+  }
+  if (recents.length) {
+    html += '<div class="discover-card"><div class="section-head"><h2>最近点过</h2><span class="section-sub">' + recents.length + ' 首</span></div><ul class="song-list">';
+    html += recents.slice(0, 6).map(function (item, i) {
+      return '<li class="song-row"><div class="song-info"><div class="song-name">' + esc(item.name) + '</div>' +
+        '<div class="song-meta">' + esc(item.singer || '') + '</div></div>' +
+        '<div class="song-actions"><button class="btn-inst" onclick="quickOrderRecent(' + i + ',true)">伴奏</button>' +
+        '<button class="btn-add" onclick="quickOrderRecent(' + i + ',false)">点歌</button></div></li>';
+    }).join('');
+    html += '</ul></div>';
+  }
+  el.innerHTML = html;
+}
+function removeFavorite(index) {
+  var item = favorites[index];
+  if (!item) return;
+  favorites.splice(index, 1);
+  saveFavorites();
+  renderFavsAndRecents();
+  if (currentTab === 'order' && !document.getElementById('orderResults').className.match(/hidden/)) {
+    renderMainList(searchResults, document.getElementById('listTitle').textContent, false);
+  }
+}
+function searchAndOrder(song, instrumental) {
+  if (!song) return;
+  for (var i = 0; i < searchResults.length; i++) {
+    if (searchResults[i].id === song.id) {
+      orderSongById(song.id, song.name, song.singer || '', instrumental);
+      return;
+    }
+  }
+  toast('正在查找歌曲...');
+  fetch('/api/search?q=' + enc(song.name + ' ' + (song.singer || ''))).then(function (r) { return r.json(); }).then(function (res) {
+    var list = (res && res.ok && res.list) || [];
+    var found = null;
+    for (var j = 0; j < list.length; j++) {
+      if (list[j].id === song.id) { found = list[j]; break; }
+    }
+    if (!found && list.length) found = list[0];
+    if (!found) { toast('歌曲信息已过期，请重新搜索'); return; }
+    orderSongById(found.id, found.name, found.singer || song.singer || '', instrumental);
+  }).catch(function () { toast('网络异常'); });
+}
+function quickOrder(index, instrumental) {
+  searchAndOrder(favorites[index], instrumental);
+}
+function quickOrderRecent(index, instrumental) {
+  searchAndOrder(recents[index], instrumental);
+}
+function addRecent(song) {
+  if (!song) return;
+  recents = recents.filter(function (item) { return item.id !== song.id; });
+  recents.unshift({ id: song.id, name: song.name, singer: song.singer || '' });
+  saveRecents();
+  renderFavsAndRecents();
+}
+function orderSongById(id, name, singer, instrumental) {
+  post('/api/order', {
+    id: id,
+    top: false,
+    instrumental: !!instrumental,
+    clientId: clientId,
+    nickname: nickname
+  }).then(function (res) {
+    toast((res && res.message) || (res && res.ok ? '已点歌' : '点歌失败'));
+    if (res && res.ok) addRecent({ id: id, name: name, singer: singer || '' });
+  });
+}
+function orderSong(index, top, instrumental) {
+  var s = searchResults[index];
+  if (!s) return;
+  post('/api/order', {
+    id: s.id,
+    top: !!top,
+    instrumental: !!instrumental,
+    clientId: clientId,
+    nickname: nickname
+  }).then(function (res) {
+    toast((res && res.message) || (res && res.ok ? '已点歌' : '点歌失败'));
+    if (res && res.ok) addRecent(s);
+  });
+}
+function topQueue(i) {
+  post('/api/top', { index: i }).then(function (res) {
+    toast((res && res.message) || (res && res.ok ? '已置顶' : '置顶失败'));
+  });
+}
+function removeQueue(i) {
+  post('/api/remove', { index: i }).then(function (res) {
+    if (res && !res.ok) toast((res && res.message) || '移除失败');
+  });
+}
+function clearQueue() {
+  if (!confirm('确定清空已点歌曲吗？')) return;
+  post('/api/clear', {}).then(function (res) {
+    toast(res && res.ok ? '已清空' : '清空失败');
+  });
+}
+function toggleOneSong() {
+  post('/api/onesong', { enabled: !lastState.oneSong }).then(function (res) {
+    toast((res && res.message) || '操作失败');
+  });
+}
+function shuffleQueue() {
+  post('/api/shuffle', {}).then(function (res) {
+    toast((res && res.message) || (res && res.ok ? '已随机打乱' : '打乱失败'));
+  });
+}
+function switchInstrumental() {
+  if (instBusy) return;
+  instBusy = true;
+  renderInstButtons();
+  post('/api/instrumental', {}).then(function (res) {
+    instBusy = false;
+    toast((res && res.message) || (res && res.ok ? '已切换' : '切换失败'));
+    renderInstButtons();
+  });
+}
+function sendCheer(emoji) {
+  post('/api/cheer', { emoji: emoji, nickname: nickname }).then(function (res) {
+    if (res && res.ok) toast('已发送 ' + emoji);
+    else toast('发送失败');
+  });
+}
+function cmd(name) {
+  post('/api/cmd', { command: name }).then(function (res) {
+    if (res && !res.ok) toast('操作失败');
+  });
+}
+
+function renderMainList(list, title, keepStatus) {
+  var status = document.getElementById('searchStatus');
+  var results = document.getElementById('results');
+  if (title) document.getElementById('listTitle').textContent = title;
+  if (!list.length) {
+    if (!keepStatus) status.textContent = '没有找到相关歌曲';
+    results.innerHTML = '<li class="empty">没有找到相关歌曲，换个关键词试试</li>';
+    return;
+  }
+  if (!keepStatus) status.textContent = '找到 ' + list.length + ' 首歌曲，点击「点歌」加入播放队列';
+  results.innerHTML = list.map(function (s, i) {
+    var fav = isFavorite(s.id);
+    var badges = s.instrumental ? '<span class="badge inst">伴奏</span>' : '';
+    var instBtn = s.instrumental ? '' : '<button class="btn-inst" onclick="orderSong(' + i + ',false,true)">伴奏</button>';
+    return '<li class="song-row"><div class="song-idx">' + (i + 1) + '</div>' +
+      '<div class="song-info"><div class="song-name">' + esc(s.name) + badges + '</div>' +
+      '<div class="song-meta">' + esc(s.singer || '') + (s.album ? ' · ' + esc(s.album) : '') +
+      (s.sourceName ? ' · ' + esc(s.sourceName) : '') + '</div></div>' +
+      '<div class="song-actions">' +
+      '<button class="btn-fav' + (fav ? '' : ' off') + '" onclick="toggleFavorite(' + i + ')">' + (fav ? '★' : '☆') + '</button>' +
+      instBtn +
+      '<button class="btn-add" onclick="orderSong(' + i + ',false,false)">点歌</button>' +
+      '</div></li>';
+  }).join('');
+}
+function setResults(list, title) {
+  searchResults = list || [];
+  renderMainList(searchResults, title, false);
+}
+function doSearch() {
+  var q = document.getElementById('q').value.trim();
+  if (!q) { toast('请输入歌名或歌手'); return; }
+  var req = ++orderReqSeq;
+  activeBoardId = '';
+  if (boardGroups.length) renderBoards();
+  showOrderResults();
+  var status = document.getElementById('searchStatus');
+  status.textContent = '正在搜索，请稍候...';
+  document.getElementById('results').innerHTML = '';
+  document.getElementById('listTitle').textContent = '搜索结果';
+  fetch('/api/search?q=' + enc(q)).then(function (r) { return r.json(); }).then(function (res) {
+    if (req !== orderReqSeq) return;
+    if (!res || !res.ok) { status.textContent = (res && res.error) || '搜索失败，请稍后重试'; return; }
+    setResults(res.list || [], '搜索结果');
+  }).catch(function () {
+    if (req === orderReqSeq) status.textContent = '网络异常，请检查网络连接';
+  });
+}
+function quickSearch(keyword) {
+  document.getElementById('q').value = keyword;
+  doSearch();
+}
+
+function boardIcon(name) {
+  if (/热歌/.test(name)) return '🔥';
+  if (/飙升/.test(name)) return '🚀';
+  if (/新歌/.test(name)) return '✨';
+  if (/原创/.test(name)) return '🎨';
+  if (/KTV/i.test(name)) return '🎤';
+  if (/说唱/.test(name)) return '🎧';
+  if (/摇滚/.test(name)) return '🤘';
+  if (/民谣/.test(name)) return '🎸';
+  if (/ACG|动漫|二次元/.test(name)) return '🎮';
+  if (/韩语|日语|欧美|法国|俄语|泰语|越南语|英国|美国|日本/.test(name)) return '🌍';
+  return '🏆';
+}
+function loadBoards(allowRetry) {
+  fetch('/api/boards').then(function (r) { return r.json(); }).then(function (res) {
+    if (!res || !res.ok || !res.sources || !res.sources.length) {
+      if (allowRetry !== false) {
+        setTimeout(function () { loadBoards(false); }, 1500);
+        return;
+      }
+      document.getElementById('boards').innerHTML = '<div class="hint" style="margin:0">榜单暂不可用，请直接搜索歌曲</div>';
+      return;
+    }
+    boardGroups = res.sources;
+    activeBoardSourceIndex = 0;
+    activeBoardId = '';
+    renderBoards();
+  }).catch(function () {
+    if (allowRetry !== false) {
+      setTimeout(function () { loadBoards(false); }, 1500);
+      return;
+    }
+    document.getElementById('boards').innerHTML = '<div class="hint" style="margin:0">榜单加载失败，请直接搜索歌曲</div>';
+  });
+}
+function renderBoards() {
+  var el = document.getElementById('boards');
+  if (!boardGroups.length) {
+    el.innerHTML = '<div class="hint" style="margin:0">榜单暂不可用，请直接搜索歌曲</div>';
+    return;
+  }
+  if (activeBoardSourceIndex >= boardGroups.length) activeBoardSourceIndex = 0;
+  var group = boardGroups[activeBoardSourceIndex];
+  var tabs = '';
+  if (boardGroups.length > 1) {
+    tabs = '<div class="board-source-tabs">' + boardGroups.map(function (g, index) {
+      return '<button class="' + (index === activeBoardSourceIndex ? 'active' : '') + '" onclick="selectBoardSource(' + index + ')">' + esc(g.sourceName) + '</button>';
+    }).join('') + '</div>';
+  }
+  el.innerHTML = tabs + '<div class="board-cards">' + group.boards.map(function (b) {
+    var cls = activeBoardId === b.id ? ' active' : '';
+    return '<button class="board-card' + cls + '" onclick="loadBoard(\'' + esc(b.id) + '\')">' +
+      '<span class="board-ico">' + boardIcon(b.name) + '</span>' +
+      '<span class="board-name">' + esc(b.name) + '</span></button>';
+  }).join('') + '</div>';
+}
+function selectBoardSource(index) {
+  if (index === activeBoardSourceIndex) return;
+  activeBoardSourceIndex = index;
+  activeBoardId = '';
+  renderBoards();
+}
+function loadBoard(id) {
+  var name = '';
+  for (var i = 0; i < boardGroups.length; i++) {
+    for (var j = 0; j < boardGroups[i].boards.length; j++) {
+      if (boardGroups[i].boards[j].id === id) { name = boardGroups[i].boards[j].name; break; }
+    }
+  }
+  activeBoardId = id;
+  renderBoards();
+  showOrderResults();
+  var req = ++orderReqSeq;
+  document.getElementById('listTitle').textContent = name || '榜单';
+  var status = document.getElementById('searchStatus');
+  status.textContent = '正在加载榜单歌曲...';
+  document.getElementById('results').innerHTML = '';
+  fetch('/api/board?id=' + enc(id)).then(function (r) { return r.json(); }).then(function (res) {
+    if (req !== orderReqSeq) return;
+    if (!res || !res.ok) { status.textContent = '加载失败'; return; }
+    setResults(res.list || [], name || '榜单');
+  }).catch(function () { if (req === orderReqSeq) status.textContent = '网络异常'; });
+}
+
+function fetchState() {
+  fetch('/api/state?clientId=' + enc(clientId)).then(function (r) { return r.json(); }).then(function (s) {
+    applyState(s);
+  }).catch(function () {});
+}
+function startEvents() {
+  if (eventsBusy) return;
+  eventsBusy = true;
+  fetch('/api/events?clientId=' + enc(clientId) + '&version=' + enc(stateVersion))
+    .then(function (r) { return r.json(); })
+    .then(function (s) { applyState(s); })
+    .catch(function () {})
+    .then(function () {
+      eventsBusy = false;
+      setTimeout(startEvents, 250);
+    });
+}
+
+setInterval(function () {
+  updateProgressDisplay();
+  if (Date.now() - lastStateAt > 15000) fetchState();
+}, 500);
+
+var volumeSliderEl = document.getElementById('volumeSlider');
+if (volumeSliderEl) {
+  volumeSliderEl.addEventListener('touchstart', function () { volumeDragging = true; }, false);
+  volumeSliderEl.addEventListener('touchend', function () {
+    setTimeout(function () { volumeDragging = false; }, 300);
+  }, false);
+  volumeSliderEl.addEventListener('mousedown', function () { volumeDragging = true; }, false);
+  volumeSliderEl.addEventListener('mouseup', function () {
+    setTimeout(function () { volumeDragging = false; }, 300);
+  }, false);
+}
+
+renderNickname();
+fetchState();
+setTimeout(startEvents, 400);
+loadBoards();
+renderFavsAndRecents();
+</script>
+</body>
+</html>

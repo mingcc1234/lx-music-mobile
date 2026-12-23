@@ -5,6 +5,8 @@ import Image from '@/components/common/Image'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
 import Progress, { ProgressPlain } from '@/components/player/Progress'
+import OperationStatus from '@/components/player/OperationStatus'
+import QrCode from '@/components/common/QrCode'
 import Lyric from '../Car/Lyric'
 import TvButton from '@/components/tv/TvButton'
 import { TvFocusScope } from '@/components/tv/TvFocusScope'
@@ -20,6 +22,7 @@ import { pop } from '@/navigation'
 import { updateSetting } from '@/core/common'
 import { switchCurrentMusicSource } from '@/core/carSourceSwitch'
 import { isAccompanimentName, switchInstrumentalVersion } from '@/core/instrumentalSwitch'
+import { refreshKtvServerUrl, useKtvServerUrl } from '@/core/ktv'
 import { screenkeepAwake, screenUnkeepAwake } from '@/utils/nativeModules/utils'
 import { toast } from '@/utils/tools'
 
@@ -37,6 +40,13 @@ export default memo(({ componentId }: { componentId: string }) => {
   const { width: winWidth, height: winHeight } = useWindowSize()
   const allowProgressBarSeek = useSettingValue('common.allowProgressBarSeek')
   const showTime = useSettingValue('tv.ktvShowTime')
+  const qrOrder = useSettingValue('tv.qrOrder')
+  const remoteControl = useSettingValue('car.remoteControl')
+  const serverUrl = useKtvServerUrl()
+  const showPhoneQr = qrOrder || remoteControl
+  const qrUrl = serverUrl ? (remoteControl ? `${serverUrl}/remote` : serverUrl) : ''
+  const qrTitleKey = remoteControl ? 'ktv_remote_title' : 'ktv_scan_title'
+  const qrTipKey = remoteControl ? 'ktv_remote_tip' : 'ktv_playing_scan_tip'
   const [switchingSource, setSwitchingSource] = useState(false)
   const [switchingInstrumental, setSwitchingInstrumental] = useState(false)
   const [clockText, setClockText] = useState(() => {
@@ -70,6 +80,10 @@ export default memo(({ componentId }: { componentId: string }) => {
       screenUnkeepAwake()
     }
   }, [])
+
+  useEffect(() => {
+    if (showPhoneQr) void refreshKtvServerUrl()
+  }, [showPhoneQr])
 
   const handleBack = () => {
     void pop(componentId)
@@ -150,6 +164,9 @@ export default memo(({ componentId }: { componentId: string }) => {
             <View style={styles.info}>
               <Text size={titleSize} color={theme['c-font']} numberOfLines={1} style={styles.centerText}>{musicInfo.name || '-'}</Text>
               <Text size={singerSize} color={theme['c-font-label']} numberOfLines={1} style={[styles.centerText, { marginTop: Math.round(4 * uiScale) }]}>{musicInfo.singer}</Text>
+            </View>
+            <View style={{ width: '100%', height: Math.round(18 * uiScale), marginTop: Math.round(4 * uiScale), alignItems: 'center', justifyContent: 'center' }}>
+              <OperationStatus size={12 * uiScale} />
             </View>
             <View style={styles.progressRow}>
               {
@@ -236,6 +253,29 @@ export default memo(({ componentId }: { componentId: string }) => {
           </View>
           <View style={[styles.divider, { backgroundColor: theme['c-border-background'] }]} />
           <View style={styles.right}>
+            {
+              showPhoneQr && qrUrl
+                ? (
+                    <View style={[styles.rightTop, { paddingTop: padding, paddingRight: padding }]}>
+                      <View style={[styles.qrCard, {
+                        padding: Math.round(8 * uiScale),
+                        gap: Math.round(8 * uiScale),
+                        backgroundColor: theme['c-primary-alpha-900'],
+                        borderColor: theme['c-border-background'],
+                      }]}>
+                        <QrCode value={qrUrl} size={Math.round(84 * uiScale)} quietZone={2} />
+                        <View style={styles.qrTextWrap}>
+                          <Text size={Math.round(13 * uiScale)} color={theme['c-primary']} style={styles.qrTitle}>{t(qrTitleKey)}</Text>
+                          <Text size={Math.round(11 * uiScale)} color={theme['c-font-label']} numberOfLines={1} style={styles.qrHint}>{t(qrTipKey)}</Text>
+                          <Text size={Math.round(10 * uiScale)} color={theme['c-font-label']} numberOfLines={1} style={styles.qrHint}>
+                            {qrUrl.replace(/^https?:\/\//, '')}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  )
+                : null
+            }
             <Lyric mode="full" fontScale={1.1 * uiScale} />
           </View>
         </View>
@@ -324,5 +364,29 @@ const styles = StyleSheet.create({
   right: {
     flex: 1,
     minWidth: 0,
+  },
+  rightTop: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    flexShrink: 0,
+  },
+  qrCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  qrTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    maxWidth: 190,
+  },
+  qrTitle: {
+    fontWeight: '600',
+  },
+  qrHint: {
+    marginTop: 3,
   },
 })

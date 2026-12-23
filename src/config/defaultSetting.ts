@@ -1,5 +1,5 @@
 const defaultSetting: LX.AppSetting = {
-  version: '2.7',
+  version: '2.10',
   'common.isAutoTheme': false,
   'common.langId': null,
   'common.apiSource': '',
@@ -27,6 +27,7 @@ const defaultSetting: LX.AppSetting = {
   'player.voiceAnnounce': false,
   'player.offlineMode': false,
   'player.autoSourceSwitch': true,
+  'player.preCacheNext': true,
   'player.volume': 1,
   'player.playbackRate': 1,
   'player.cacheSize': '1024',
@@ -104,11 +105,13 @@ const defaultSetting: LX.AppSetting = {
   'car.shareApk': false,
   'car.receiveApk': false,
 
-  'tv.mode': 'auto',
   'tv.ktvMode': false,
   'tv.qrOrder': true,
   'tv.ktvOneSong': false,
   'tv.ktvShowTime': true,
+  'tv.ktvLyricMode': 'full',
+  'tv.ktvAutoInstrumental': false,
+  'tv.ktvSoundEffect': false,
 }
 
 

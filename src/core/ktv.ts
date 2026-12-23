@@ -13,12 +13,34 @@ import {
 } from '@/utils/nativeModules/tv'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
+import themeState from '@/store/theme/state'
 import { updateSetting } from '@/core/common'
-import { play, pause, playNext, playPrev, togglePlay } from '@/core/player/player'
+import { play, pause, playNext, playList, playPrev, togglePlay } from '@/core/player/player'
 import { seekBy } from '@/core/player/progress'
-import { addTempPlayList, clearTempPlayeList, removeTempPlayList, shuffleTempPlayList } from '@/core/player/tempPlayList'
-import { isAccompanimentName, isInstrumentalSwitching, switchInstrumentalVersion } from '@/core/instrumentalSwitch'
-import { setVolume } from '@/plugins/player'
+import { addListMusics, getListMusics, removeListMusics, setTempList } from '@/core/list'
+import listState from '@/store/list/state'
+import songlistState from '@/store/songlist/state'
+import { getList as getSonglistList, getListDetail as getSonglistDetail, getSortList as getSonglistSortList, getTags as getSonglistTags } from '@/core/songlist'
+import { getListMusicSync } from '@/utils/listManage'
+import { setTheme } from '@/core/theme'
+import themes from '@/theme/themes/themes'
+import { setPlaybackRate as setLyricPlaybackRate } from '@/core/lyric'
+import {
+  addTempPlayList,
+  applyKtvQueueOrder,
+  clearTempPlayeList,
+  removeTempPlayList,
+  shuffleTempPlayList,
+  topTempPlayList,
+} from '@/core/player/tempPlayList'
+import {
+  isAccompanimentName,
+  isInstrumentalSwitching,
+  switchInstrumentalVersion,
+} from '@/core/instrumentalSwitch'
+import { isInstrumentalModeEnabled } from '@/core/instrumental'
+import { getBoardsList, getListDetail } from '@/core/leaderboard'
+import { setPlaybackRate as setPlayerPlaybackRate, setVolume, updateMetaData } from '@/plugins/player'
 import { LIST_IDS } from '@/config/constant'
 
 export const KTV_SERVER_PORT = 8767
@@ -26,12 +48,37 @@ const SEARCH_LIMIT_PER_SOURCE = 8
 const SEARCH_MAX_RESULTS = 60
 const SEARCH_TIMEOUT = 7000
 const SEARCH_CACHE_MAX = 400
+const BOARD_CACHE_TTL = 5 * 60 * 1000
+const BOARD_MAX_BOARDS = 10
+const BOARD_MAX_SONGS = 30
+const KTV_EVENTS_HOLD_MS = 10000
 
 const searchCache = new Map<string, LX.Music.MusicInfoOnline>()
 
 const sourceNameMap: Record<string, string> = {}
 for (const source of musicSdk.sources ?? []) {
   sourceNameMap[source.id] = source.name
+}
+
+const ktvBoardSources: LX.OnlineSource[] = []
+for (const source of musicSdk.sources ?? []) {
+  const leaderboard = (musicSdk as unknown as Record<string, {
+    leaderboard?: { getBoards?: unknown, getList?: unknown }
+  }>)[source.id]?.leaderboard
+  if (typeof leaderboard?.getBoards == 'function' && typeof leaderboard?.getList == 'function') {
+    ktvBoardSources.push(source.id as LX.OnlineSource)
+  }
+}
+
+const sleep = async(ms: number) => {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
+const sanitizeNickname = (value: unknown): string => {
+  if (typeof value != 'string') return ''
+  return value.replace(/[\r\n\t]/g, ' ').trim().slice(0, 16)
 }
 
 const cacheSearchResult = (musicInfo: LX.Music.MusicInfoOnline) => {
@@ -58,16 +105,27 @@ const withTimeout = async<T>(promise: Promise<T>, ms: number): Promise<T | null>
   }
 }
 
-interface SearchSongItem {
+export interface KtvSongItem {
   id: string
   name: string
   singer: string
   album: string
   sourceName: string
   interval: string
+  instrumental: boolean
 }
 
-const searchKtvMusic = async(query: string): Promise<SearchSongItem[]> => {
+const toSongItem = (info: LX.Music.MusicInfoOnline): KtvSongItem => ({
+  id: info.id,
+  name: info.name,
+  singer: info.singer ?? '',
+  album: info.meta?.albumName ?? '',
+  sourceName: sourceNameMap[info.source] ?? info.source,
+  interval: info.interval ?? '',
+  instrumental: isAccompanimentName(info.name),
+})
+
+const searchKtvMusic = async(query: string): Promise<KtvSongItem[]> => {
   const keyword = query.trim()
   if (!keyword) return []
   const sources = (musicSdk.sources ?? []).map(item => item.id as LX.OnlineSource)
@@ -108,19 +166,273 @@ const searchKtvMusic = async(query: string): Promise<SearchSongItem[]> => {
   })
   const result = merged.slice(0, SEARCH_MAX_RESULTS)
   for (const info of result) cacheSearchResult(info)
-  return result.map(info => ({
-    id: info.id,
-    name: info.name,
-    singer: info.singer ?? '',
-    album: info.meta?.albumName ?? '',
-    sourceName: sourceNameMap[info.source] ?? info.source,
-    interval: info.interval ?? '',
-  }))
+  return result.map(toSongItem)
+}
+
+const BOARD_NAME_RXP = /热歌|新歌|飙升|KTV|华语|流行|原创|粤语|抖音|经典|民谣|摇滚|情歌/
+
+interface KtvBoardGroup {
+  source: LX.OnlineSource
+  sourceName: string
+  boards: Array<{ id: string, name: string }>
+}
+
+let boardGroupsCache: { time: number, groups: KtvBoardGroup[] } | null = null
+
+export const getKtvBoards = async(): Promise<KtvBoardGroup[]> => {
+  if (boardGroupsCache && Date.now() - boardGroupsCache.time < BOARD_CACHE_TTL) return boardGroupsCache.groups
+  const tasks = ktvBoardSources.map(async(source) => {
+    try {
+      const list = await withTimeout(Promise.resolve(getBoardsList(source)), 8000)
+      if (!list?.length) return null
+      const matched = list.filter(board => BOARD_NAME_RXP.test(board.name))
+      const picked = (matched.length ? matched : list).slice(0, BOARD_MAX_BOARDS)
+      return {
+        source,
+        sourceName: sourceNameMap[source] ?? source,
+        boards: picked.map(board => ({ id: board.id, name: board.name })),
+      }
+    } catch {
+      return null
+    }
+  })
+  const results = await Promise.all(tasks)
+  const groups = results.filter((item): item is KtvBoardGroup => item != null)
+  if (groups.length) boardGroupsCache = { time: Date.now(), groups }
+  return groups
+}
+
+const songlistPlayCache = new Map<string, LX.Music.MusicInfoOnline[]>()
+const getSonglistCacheKey = (source: string, id: string) => `${source}:${id}`
+
+const toListSongItem = (musicInfo: LX.Player.PlayMusic) => {
+  if ('progress' in musicInfo) {
+    const info = musicInfo.metadata.musicInfo
+    return {
+      id: info.id,
+      name: info.name,
+      singer: info.singer ?? '',
+      album: info.meta?.albumName ?? '',
+      sourceName: '下载',
+      interval: info.interval ?? '',
+      instrumental: isAccompanimentName(info.name),
+    }
+  }
+  return {
+    id: musicInfo.id,
+    name: musicInfo.name,
+    singer: musicInfo.singer ?? '',
+    album: musicInfo.meta?.albumName ?? '',
+    sourceName: musicInfo.source === 'local' ? '本地' : (sourceNameMap[musicInfo.source] ?? musicInfo.source),
+    interval: musicInfo.interval ?? '',
+    instrumental: isAccompanimentName(musicInfo.name),
+  }
+}
+
+const findRemoteMusicInfo = async(id: string, listId?: string): Promise<LX.Music.MusicInfoOnline | null> => {
+  const cached = searchCache.get(id)
+  if (cached) return cached
+  if (!listId) return null
+  const list = await getListMusics(listId)
+  const found = list.find(item => item.id === id)
+  if (!found || 'progress' in found || found.source === 'local') return null
+  return found
+}
+
+const REMOTE_BOOLEAN_SETTINGS = [
+  'player.volumeFade',
+  'player.bassBoost',
+  'player.surroundSound',
+  'player.vocalClarity',
+  'player.autoSourceSwitch',
+  'player.offlineMode',
+  'player.isSavePlayTime',
+  'player.startupAutoPlay',
+  'player.startupPushPlayDetailScreen',
+  'list.isShowSource',
+  'list.isShowAlbumName',
+  'list.isShowInterval',
+  'common.allowProgressBarSeek',
+  'common.autoHidePlayBar',
+] as const
+
+const REMOTE_SELECT_SETTINGS: Record<string, string[]> = {
+  'player.togglePlayMethod': ['listLoop', 'random', 'list', 'singleLoop', 'none'],
+  'player.playQuality': ['128k', '320k', 'flac', 'flac24bit'],
+  'list.addMusicLocationType': ['top', 'bottom'],
+}
+
+const getRemoteSettingsValues = () => {
+  const values: Record<string, unknown> = {}
+  for (const key of REMOTE_BOOLEAN_SETTINGS) values[key] = !!settingState.setting[key]
+  for (const key of Object.keys(REMOTE_SELECT_SETTINGS)) values[key] = settingState.setting[key as keyof LX.AppSetting]
+  values['player.playbackRate'] = settingState.setting['player.playbackRate']
+  values['theme.id'] = settingState.setting['theme.id']
+  return values
+}
+
+const boardCache = new Map<string, { time: number, list: KtvSongItem[] }>()
+
+export const getKtvBoardSongs = async(id: string): Promise<KtvSongItem[]> => {
+  if (!id) return []
+  const cached = boardCache.get(id)
+  if (cached && Date.now() - cached.time < BOARD_CACHE_TTL) return cached.list
+  try {
+    const detail = await withTimeout(Promise.resolve(getListDetail(id, 1)), 9000)
+    if (!detail?.list?.length) return []
+    const list = detail.list.slice(0, BOARD_MAX_SONGS)
+    for (const info of list) cacheSearchResult(info)
+    const items = list.map(toSongItem)
+    boardCache.set(id, { time: Date.now(), list: items })
+    while (boardCache.size > 20) {
+      const firstKey = boardCache.keys().next().value
+      if (firstKey == null) break
+      boardCache.delete(firstKey)
+    }
+    return items
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 本机电视端直接点歌（用于待机页热门推荐）
+ */
+export const orderKtvSongById = (id: string, top = false): LX.Music.MusicInfoOnline | null => {
+  const musicInfo = searchCache.get(id)
+  if (!musicInfo) return null
+  addTempPlayList([{
+    listId: LIST_IDS.PLAY_LATER,
+    musicInfo,
+    isTop: top,
+  }])
+  return musicInfo
+}
+
+export interface KtvCheer {
+  id: number
+  emoji: string
+  nickname: string
+}
+
+const cheerListeners = new Set<(cheer: KtvCheer) => void>()
+let cheerId = 0
+
+export const subscribeKtvCheers = (listener: (cheer: KtvCheer) => void) => {
+  cheerListeners.add(listener)
+  return () => {
+    cheerListeners.delete(listener)
+  }
+}
+
+const emitKtvCheer = (emoji: string, nickname: string): KtvCheer => {
+  const cheer: KtvCheer = {
+    id: ++cheerId,
+    emoji: (emoji || '👏').slice(0, 8),
+    nickname: sanitizeNickname(nickname) || '观众',
+  }
+  for (const listener of cheerListeners) listener(cheer)
+  return cheer
+}
+
+interface KtvHistoryItem {
+  name: string
+  singer: string
+  ownerName: string
+}
+
+const ktvHistory: KtvHistoryItem[] = []
+let lastHistoryId = ''
+
+const recordHistory = () => {
+  if (!settingState.setting['tv.ktvMode'] && !playerState.playMusicInfo.isTempPlay) return
+  const musicInfo = playerState.playMusicInfo.musicInfo
+  if (!musicInfo?.id || musicInfo.id === lastHistoryId) return
+  lastHistoryId = musicInfo.id
+  const base = 'progress' in musicInfo
+    ? { name: musicInfo.metadata.musicInfo.name, singer: musicInfo.metadata.musicInfo.singer ?? '' }
+    : { name: musicInfo.name, singer: musicInfo.singer ?? '' }
+  ktvHistory.unshift({
+    ...base,
+    ownerName: playerState.playMusicInfo.ktvOwnerName ?? '',
+  })
+  if (ktvHistory.length > 30) ktvHistory.length = 30
 }
 
 const getTempPlayItemName = (item: LX.Player.PlayMusicInfo) => {
   const info = item.musicInfo
   return 'progress' in info ? info.metadata.musicInfo.name : info.name
+}
+
+const getMusicName = (info: LX.Player.PlayMusic) => {
+  return 'progress' in info ? info.metadata.musicInfo.name : info.name
+}
+
+const parseColorLuminance = (color: string): number => {
+  let r = 0
+  let g = 0
+  let b = 0
+  const rgb = color.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i)
+  if (rgb) {
+    r = Number(rgb[1])
+    g = Number(rgb[2])
+    b = Number(rgb[3])
+  } else if (color.startsWith('#')) {
+    const hex = color.slice(1)
+    const full = hex.length == 3
+      ? hex.split('').map(char => char + char).join('')
+      : hex.slice(0, 6)
+    r = parseInt(full.slice(0, 2), 16) || 0
+    g = parseInt(full.slice(2, 4), 16) || 0
+    b = parseInt(full.slice(4, 6), 16) || 0
+  }
+  const toLinear = (value: number) => {
+    const channel = value / 255
+    return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4)
+  }
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b)
+}
+
+const getOnPrimaryColor = (primary: string): string => {
+  const luminance = parseColorLuminance(primary)
+  const contrastWithDark = (luminance + 0.05) / 0.07
+  const contrastWithLight = 1.05 / (luminance + 0.05)
+  return contrastWithDark >= contrastWithLight ? 'rgb(16, 22, 18)' : 'rgb(255, 255, 255)'
+}
+
+/**
+ * 将大屏当前主题色转换为手机点歌页使用的配色
+ */
+const buildKtvTheme = () => {
+  const theme = themeState.theme
+  const isDark = !!theme.isDark
+  const primary = theme['c-primary']
+  return {
+    id: theme.id,
+    isDark,
+    primary,
+    primaryDark: theme['c-primary-dark-100'],
+    onPrimary: getOnPrimaryColor(primary),
+    bg: theme['c-primary-light-1000'],
+    card: theme['c-primary-light-900'],
+    card2: theme['c-primary-light-800'],
+    card3: theme['c-primary-light-700'],
+    text: theme['c-font'],
+    sub: theme['c-font-label'],
+    border: theme['c-primary-alpha-700'],
+    line: theme['c-primary-alpha-800'],
+    primarySoft: theme['c-primary-alpha-800'],
+    primaryFaint: theme['c-primary-alpha-900'],
+    danger: isDark ? '#ff8a80' : '#d64541',
+    dangerSoft: isDark ? 'rgba(255, 138, 128, 0.16)' : 'rgba(214, 69, 65, 0.10)',
+    info: isDark ? '#8cc4ff' : '#3f76ad',
+    infoSoft: isDark ? 'rgba(140, 196, 255, 0.16)' : 'rgba(63, 118, 173, 0.10)',
+    warn: isDark ? '#ffd27a' : '#a9761d',
+    warnSoft: isDark ? 'rgba(255, 210, 122, 0.16)' : 'rgba(231, 170, 54, 0.14)',
+    favorite: isDark ? '#ffd166' : '#cf9318',
+    favoriteOff: isDark ? '#8a8f95' : '#b9c0c7',
+    cardShadow: isDark ? 'rgba(0, 0, 0, 0.40)' : 'rgba(31, 61, 45, 0.10)',
+  }
 }
 
 const buildState = (clientId?: string) => {
@@ -130,6 +442,7 @@ const buildState = (clientId?: string) => {
     ? {
         name: musicInfo.name || '-',
         singer: musicInfo.singer || '',
+        ownerName: playerState.playMusicInfo.ktvOwnerName ?? '',
         isPlay: playerState.isPlay,
         progress: progress.progress || 0,
         nowStr: progress.nowPlayTimeStr,
@@ -150,14 +463,34 @@ const buildState = (clientId?: string) => {
     return {
       ...base,
       mine: !!clientId && item.ktvOwnerId === clientId,
+      ownerName: item.ktvOwnerName ?? '',
+      instrumental: !!item.ktvInstrumental,
     }
+  })
+  const oneSong = !!settingState.setting['tv.ktvOneSong']
+  const instrumental = isAccompanimentName(musicInfo.name)
+  const volume = Math.max(0, Math.min(100, Math.round((settingState.setting['player.volume'] ?? 1) * 100)))
+  const ktvTheme = buildKtvTheme()
+  const version = JSON.stringify({
+    current: current
+      ? [current.name, current.singer, current.ownerName, current.isPlay, instrumental]
+      : null,
+    queue: queue.map(item => [item.name, item.singer, item.ownerName, item.instrumental]),
+    oneSong,
+    history: ktvHistory.length,
+    volume,
+    theme: [ktvTheme.id, ktvTheme.isDark, ktvTheme.primary],
   })
   return {
     ok: true,
     current,
     queue,
-    oneSong: !!settingState.setting['tv.ktvOneSong'],
-    instrumental: isAccompanimentName(musicInfo.name),
+    oneSong,
+    instrumental,
+    history: ktvHistory.slice(0, 12),
+    volume,
+    theme: ktvTheme,
+    version,
   }
 }
 
@@ -177,6 +510,42 @@ const changeVolume = (delta: number) => {
   void setVolume(volume)
 }
 
+let autoSwitchTimer: ReturnType<typeof setTimeout> | null = null
+const autoSwitchAttempted = new Set<string>()
+
+const clearAutoSwitchTimer = () => {
+  if (autoSwitchTimer != null) {
+    clearTimeout(autoSwitchTimer)
+    autoSwitchTimer = null
+  }
+}
+
+const handleAutoInstrumental = () => {
+  clearAutoSwitchTimer()
+  if (!settingState.setting['tv.ktvMode']) return
+  const playMusicInfo = playerState.playMusicInfo
+  const musicInfo = playMusicInfo.musicInfo
+  if (!musicInfo?.id) return
+  if (!playMusicInfo.ktvInstrumental && !settingState.setting['tv.ktvAutoInstrumental']) return
+  if (isInstrumentalModeEnabled() || isInstrumentalSwitching()) return
+  if (isAccompanimentName(getMusicName(musicInfo))) return
+  if (autoSwitchAttempted.has(musicInfo.id)) return
+  const id = musicInfo.id
+  autoSwitchAttempted.add(id)
+  if (autoSwitchAttempted.size > 200) {
+    const first = autoSwitchAttempted.values().next().value
+    if (first) autoSwitchAttempted.delete(first)
+  }
+  autoSwitchTimer = setTimeout(() => {
+    autoSwitchTimer = null
+    if (!settingState.setting['tv.ktvMode']) return
+    if (playerState.playMusicInfo.musicInfo?.id !== id) return
+    if (isInstrumentalSwitching()) return
+    // 开启全局自动伴奏时保持伴奏模式；仅单曲点了伴奏时切换后不改变后续歌曲
+    void switchInstrumentalVersion({ persistMode: !!settingState.setting['tv.ktvAutoInstrumental'] })
+  }, 1200)
+}
+
 const handleCommand = (command: string) => {
   switch (command) {
     case 'play':
@@ -193,6 +562,12 @@ const handleCommand = (command: string) => {
       break
     case 'prev':
       void playPrev()
+      break
+    case 'restart':
+      if (playerState.musicInfo.id) {
+        global.app_event.setProgress(0)
+        if (!playerState.isPlay) play()
+      }
       break
     case 'forward':
       seekBy(10)
@@ -218,8 +593,30 @@ const handleKtvRequest = async(payload: KtvRequestPayload): Promise<string> => {
     switch (action) {
       case 'state':
         return JSON.stringify(buildState(params.clientId ?? ''))
+      case 'events': {
+        const clientId = params.clientId ?? ''
+        const version = params.version ?? ''
+        let state = buildState(clientId)
+        if (version && state.version === version) {
+          const deadline = Date.now() + KTV_EVENTS_HOLD_MS
+          while (Date.now() < deadline) {
+            await sleep(350)
+            state = buildState(clientId)
+            if (state.version !== version) break
+          }
+        }
+        return JSON.stringify(state)
+      }
       case 'search': {
         const list = await searchKtvMusic(params.q ?? '')
+        return JSON.stringify({ ok: true, list })
+      }
+      case 'boards': {
+        const boards = await getKtvBoards()
+        return JSON.stringify({ ok: true, sources: boards })
+      }
+      case 'board': {
+        const list = await getKtvBoardSongs(params.id ?? '')
         return JSON.stringify({ ok: true, list })
       }
       case 'order': {
@@ -228,24 +625,28 @@ const handleKtvRequest = async(payload: KtvRequestPayload): Promise<string> => {
         const musicInfo = id ? searchCache.get(id) : null
         if (!musicInfo) return JSON.stringify({ ok: false, message: '歌曲信息已过期，请重新搜索' })
         const clientId = typeof data.clientId == 'string' ? data.clientId.trim().slice(0, 64) : ''
-        if (settingState.setting['tv.ktvOneSong']) {
-          if (!clientId) return JSON.stringify({ ok: false, message: '缺少用户标识，请刷新点歌页面后重试' })
-          const queuedItem = playerState.tempPlayList.find(item => item.ktvOwnerId === clientId)
-          if (queuedItem) {
-            return JSON.stringify({ ok: false, message: `您已点过《${getTempPlayItemName(queuedItem)}》，请先移除或等待播放完成后再点歌` })
-          }
-          if (playerState.isPlay && playerState.playMusicInfo.ktvOwnerId === clientId && playerState.musicInfo.id) {
-            return JSON.stringify({ ok: false, message: `您正在演唱《${playerState.musicInfo.name}》，请唱完后再点歌` })
-          }
-        }
+        const nickname = sanitizeNickname(data.nickname)
+        const instrumental = !!data.instrumental && !isAccompanimentName(musicInfo.name)
         const isTop = !!data.top
         addTempPlayList([{
           listId: LIST_IDS.PLAY_LATER,
           musicInfo,
           isTop,
           ...(clientId ? { ktvOwnerId: clientId } : {}),
+          ...(nickname ? { ktvOwnerName: nickname } : {}),
+          ...(instrumental ? { ktvInstrumental: true } : {}),
         }])
-        return JSON.stringify({ ok: true, message: `${isTop ? '已置顶' : '已点歌'}：${musicInfo.name}` })
+        return JSON.stringify({ ok: true, message: `${isTop ? '已置顶' : '已点歌'}：${musicInfo.name}${instrumental ? '（伴奏）' : ''}` })
+      }
+      case 'top': {
+        const data = parseBody(params.body)
+        const index = Number(data.index)
+        if (!Number.isInteger(index) || index <= 0 || index >= playerState.tempPlayList.length) {
+          return JSON.stringify({ ok: false, message: '歌曲不存在或已在队首' })
+        }
+        const name = getTempPlayItemName(playerState.tempPlayList[index])
+        topTempPlayList(index)
+        return JSON.stringify({ ok: true, message: `已置顶：${name}` })
       }
       case 'remove': {
         const data = parseBody(params.body)
@@ -268,7 +669,8 @@ const handleKtvRequest = async(payload: KtvRequestPayload): Promise<string> => {
         const data = parseBody(params.body)
         const enabled = typeof data.enabled == 'boolean' ? data.enabled : !settingState.setting['tv.ktvOneSong']
         updateSetting({ 'tv.ktvOneSong': enabled })
-        return JSON.stringify({ ok: true, message: enabled ? '已开启一人一首歌' : '已关闭一人一首歌', enabled })
+        applyKtvQueueOrder(true)
+        return JSON.stringify({ ok: true, message: enabled ? '已开启轮流演唱（一人一首）' : '已关闭轮流演唱', enabled })
       }
       case 'instrumental': {
         if (isInstrumentalSwitching()) return JSON.stringify({ ok: false, message: '正在切换中，请稍后' })
@@ -277,6 +679,24 @@ const handleKtvRequest = async(payload: KtvRequestPayload): Promise<string> => {
         const instrumental = isAccompanimentName(playerState.musicInfo.name)
         return JSON.stringify({ ok: true, message: instrumental ? '已切换至伴奏' : '已切换原声', instrumental })
       }
+      case 'cheer': {
+        const data = parseBody(params.body)
+        const cheer = emitKtvCheer(
+          typeof data.emoji == 'string' ? data.emoji : '👏',
+          typeof data.nickname == 'string' ? data.nickname : '',
+        )
+        return JSON.stringify({ ok: true, message: `已发送${cheer.emoji}`, cheer })
+      }
+      case 'volume': {
+        const data = parseBody(params.body)
+        const rawValue = Number(data.value)
+        if (!Number.isFinite(rawValue)) return JSON.stringify({ ok: false, message: '音量参数无效' })
+        const value = Math.max(0, Math.min(100, Math.round(rawValue)))
+        const volume = value / 100
+        updateSetting({ 'player.volume': volume })
+        void setVolume(volume)
+        return JSON.stringify({ ok: true, volume: value })
+      }
       case 'command': {
         const data = parseBody(params.body)
         const command = typeof data.command == 'string' && data.command
@@ -284,6 +704,239 @@ const handleKtvRequest = async(payload: KtvRequestPayload): Promise<string> => {
           : (params.command ?? '')
         if (!handleCommand(command)) return JSON.stringify({ ok: false, error: 'unknown_command' })
         return JSON.stringify({ ok: true })
+      }
+      case 'remotePlaySong': {
+        const data = parseBody(params.body)
+        const id = typeof data.id == 'string' ? data.id : ''
+        const musicInfo = id ? searchCache.get(id) : null
+        if (!musicInfo) return JSON.stringify({ ok: false, message: '歌曲信息已过期，请重新搜索' })
+        await addListMusics(LIST_IDS.DEFAULT, [musicInfo], settingState.setting['list.addMusicLocationType'])
+        const index = getListMusicSync(LIST_IDS.DEFAULT).findIndex(item => item.id == musicInfo.id)
+        if (index < 0) return JSON.stringify({ ok: false, message: '播放失败' })
+        void playList(LIST_IDS.DEFAULT, index)
+        return JSON.stringify({ ok: true, message: `正在播放：${musicInfo.name}` })
+      }
+      case 'remotePlayListSong': {
+        const data = parseBody(params.body)
+        const listId = typeof data.listId == 'string' ? data.listId : ''
+        const id = typeof data.id == 'string' ? data.id : ''
+        const list = listId ? await getListMusics(listId) : []
+        const index = list.findIndex(item => item.id === id)
+        if (index < 0) return JSON.stringify({ ok: false, message: '歌曲不存在' })
+        void playList(listId, index)
+        return JSON.stringify({ ok: true, message: `正在播放：${toListSongItem(list[index]).name}` })
+      }
+      case 'remoteSonglistPlay': {
+        const data = parseBody(params.body)
+        const source = typeof data.source == 'string' ? data.source : ''
+        const id = typeof data.id == 'string' ? data.id : ''
+        const songId = typeof data.songId == 'string' ? data.songId : ''
+        if (!source || !id) return JSON.stringify({ ok: false, message: '歌单信息无效' })
+        const key = getSonglistCacheKey(source, id)
+        let list = songlistPlayCache.get(key)
+        if (!list?.length) {
+          const detail = await withTimeout(Promise.resolve(getSonglistDetail(id, source as LX.OnlineSource, 1)), 10000)
+          if (!detail?.list?.length) return JSON.stringify({ ok: false, message: '歌单加载失败' })
+          list = [...detail.list]
+          for (const info of list) cacheSearchResult(info)
+          songlistPlayCache.set(key, list)
+        }
+        let index = -1
+        if (songId) {
+          index = list.findIndex(item => item.id === songId)
+          let page = 2
+          while (index < 0) {
+            const detail = await withTimeout(Promise.resolve(getSonglistDetail(id, source as LX.OnlineSource, page)), 10000)
+            if (!detail?.list?.length) break
+            for (const info of detail.list) {
+              cacheSearchResult(info)
+              if (!list.some(item => item.id === info.id)) list.push(info)
+            }
+            songlistPlayCache.set(key, list)
+            index = list.findIndex(item => item.id === songId)
+            if (index >= 0) break
+            const maxPage = Math.min(detail.maxPage ?? page, 20)
+            if (page >= maxPage) break
+            page++
+          }
+        } else {
+          index = Math.max(0, Math.min(Number(data.index) || 0, list.length - 1))
+        }
+        if (index < 0) return JSON.stringify({ ok: false, message: '歌曲不存在或已下架' })
+        await setTempList(`songlist__${source}__${id}`, [...list])
+        void playList(LIST_IDS.TEMP, index)
+        return JSON.stringify({ ok: true, message: `正在播放：${toSongItem(list[index]).name}` })
+      }
+      case 'remoteFavorites': {
+        const loveList = await getListMusics(LIST_IDS.LOVE)
+        return JSON.stringify({ ok: true, ids: loveList.map(item => item.id) })
+      }
+      case 'remoteFavorite': {
+        const data = parseBody(params.body)
+        const id = typeof data.id == 'string' ? data.id : ''
+        const listId = typeof data.listId == 'string' ? data.listId : ''
+        const musicInfo = id ? await findRemoteMusicInfo(id, listId) : null
+        if (!musicInfo) return JSON.stringify({ ok: false, message: '该歌曲暂不支持收藏' })
+        const loveList = await getListMusics(LIST_IDS.LOVE)
+        const isLoved = loveList.some(item => item.id === id)
+        const favorite = typeof data.value == 'boolean' ? data.value : !isLoved
+        if (favorite && !isLoved) await addListMusics(LIST_IDS.LOVE, [musicInfo], 'top')
+        else if (!favorite && isLoved) await removeListMusics(LIST_IDS.LOVE, [id])
+        return JSON.stringify({ ok: true, favorite, message: favorite ? '已收藏' : '已取消收藏' })
+      }
+      case 'remoteLists': {
+        const lists: Array<{ id: string, name: string, count: number }> = []
+        for (const info of listState.allList) {
+          let count = 0
+          try {
+            count = (await getListMusics(info.id)).length
+          } catch {}
+          lists.push({ id: info.id, name: info.name, count })
+        }
+        return JSON.stringify({ ok: true, lists })
+      }
+      case 'remoteListSongs': {
+        const body = parseBody(params.body)
+        const listId = String(params.listId ?? body.listId ?? '')
+        if (!listId) return JSON.stringify({ ok: false, message: '列表信息无效' })
+        const list = await getListMusics(listId)
+        return JSON.stringify({
+          ok: true,
+          listId,
+          list: list.map((item, index) => ({
+            ...toListSongItem(item),
+            index,
+          })),
+        })
+      }
+      case 'remoteListRemove': {
+        const data = parseBody(params.body)
+        const listId = typeof data.listId == 'string' ? data.listId : ''
+        const id = typeof data.id == 'string' ? data.id : ''
+        if (!listId || !id) return JSON.stringify({ ok: false, message: '参数无效' })
+        await removeListMusics(listId, [id])
+        return JSON.stringify({ ok: true, message: '已移除' })
+      }
+      case 'remoteSonglistSources': {
+        return JSON.stringify({
+          ok: true,
+          sources: songlistState.sources.map(id => ({
+            id,
+            name: sourceNameMap[id] ?? id,
+          })),
+        })
+      }
+      case 'remoteSonglistMeta': {
+        const source = String(params.source ?? '') as LX.OnlineSource
+        if (!songlistState.sources.includes(source)) return JSON.stringify({ ok: false, message: '音源不支持歌单' })
+        const sorts = (getSonglistSortList(source) ?? []).map(sort => ({ id: sort.id, name: sort.name || sort.tid }))
+        let tags: unknown = null
+        try {
+          tags = await withTimeout(Promise.resolve(getSonglistTags(source)), 8000)
+        } catch {}
+        return JSON.stringify({
+          ok: true,
+          source,
+          sourceName: sourceNameMap[source] ?? source,
+          sorts,
+          tags,
+        })
+      }
+      case 'remoteSonglistList': {
+        const source = String(params.source ?? '') as LX.OnlineSource
+        const sortId = String(params.sortId ?? '')
+        const tagId = String(params.tagId ?? '')
+        const page = Math.max(1, Number(params.page) || 1)
+        if (!songlistState.sources.includes(source)) return JSON.stringify({ ok: false, message: '音源不支持歌单' })
+        const info = await withTimeout(Promise.resolve(getSonglistList(source, tagId, sortId, page)), 10000)
+        if (!info) return JSON.stringify({ ok: true, failed: true, list: [], total: 0, page, maxPage: 1 })
+        return JSON.stringify({
+          ok: true,
+          total: info.total ?? info.list?.length ?? 0,
+          page,
+          maxPage: info.maxPage ?? 1,
+          list: (info.list ?? []).map(item => ({
+            id: item.id,
+            name: item.name,
+            author: item.author ?? '',
+            img: item.img ?? '',
+            playCount: item.play_count ?? item.total ?? '',
+            source: item.source ?? source,
+          })),
+        })
+      }
+      case 'remoteSonglistDetail': {
+        const source = String(params.source ?? '') as LX.OnlineSource
+        const id = String(params.id ?? '')
+        const page = Math.max(1, Number(params.page) || 1)
+        if (!id || !songlistState.sources.includes(source)) return JSON.stringify({ ok: false, message: '歌单信息无效' })
+        const detail = await withTimeout(Promise.resolve(getSonglistDetail(id, source, page)), 10000)
+        if (!detail) return JSON.stringify({ ok: false, message: '歌单加载失败' })
+        const key = getSonglistCacheKey(source, id)
+        let cached = page <= 1 ? [] : (songlistPlayCache.get(key) ?? [])
+        for (const info of detail.list) {
+          cacheSearchResult(info)
+          if (!cached.some(item => item.id === info.id)) cached.push(info)
+        }
+        songlistPlayCache.set(key, cached)
+        while (songlistPlayCache.size > 20) {
+          const firstKey = songlistPlayCache.keys().next().value
+          if (firstKey == null) break
+          songlistPlayCache.delete(firstKey)
+        }
+        return JSON.stringify({
+          ok: true,
+          source,
+          id,
+          page,
+          total: detail.total ?? cached.length,
+          maxPage: detail.maxPage ?? 1,
+          info: detail.info ?? {},
+          list: detail.list.map(toSongItem),
+        })
+      }
+      case 'remoteSettings': {
+        return JSON.stringify({
+          ok: true,
+          values: getRemoteSettingsValues(),
+          themes: themes.map(item => ({ id: item.id, name: item.name })),
+        })
+      }
+      case 'remoteSettingSet': {
+        const data = parseBody(params.body)
+        const key = typeof data.key == 'string' ? data.key : ''
+        const value = data.value
+        if (key === 'player.playbackRate') {
+          const rate = Number(value)
+          if (!Number.isFinite(rate)) return JSON.stringify({ ok: false, message: '参数无效' })
+          const clamped = Math.min(2, Math.max(0.6, Math.round(rate * 100) / 100))
+          updateSetting({ 'player.playbackRate': clamped })
+          void setPlayerPlaybackRate(clamped)
+          void setLyricPlaybackRate(clamped)
+          void updateMetaData(playerState.musicInfo, playerState.isPlay, true)
+          return JSON.stringify({ ok: true, value: clamped })
+        }
+        if (key === 'theme.id') {
+          if (typeof value != 'string' || !themes.some(theme => theme.id === value)) return JSON.stringify({ ok: false, message: '主题不存在' })
+          setTheme(value)
+          return JSON.stringify({ ok: true, value })
+        }
+        if ((REMOTE_BOOLEAN_SETTINGS as readonly string[]).includes(key)) {
+          const patch: Record<string, unknown> = {}
+          patch[key] = !!value
+          updateSetting(patch as Partial<LX.AppSetting>)
+          return JSON.stringify({ ok: true, value: !!value })
+        }
+        const options = REMOTE_SELECT_SETTINGS[key]
+        if (options) {
+          const str = String(value)
+          if (!options.includes(str)) return JSON.stringify({ ok: false, message: '参数无效' })
+          const patch: Record<string, unknown> = {}
+          patch[key] = str
+          updateSetting(patch as Partial<LX.AppSetting>)
+          return JSON.stringify({ ok: true, value: str })
+        }
+        return JSON.stringify({ ok: false, message: '不支持的设置项' })
       }
       default:
         return JSON.stringify({ ok: false, error: 'unknown_action' })
@@ -306,6 +959,22 @@ export const initKtv = () => {
       console.log(err)
       respondKtvRequest(payload.requestId, JSON.stringify({ ok: false, error: 'internal_error' }))
     })
+  })
+
+  global.state_event.on('playMusicInfoChanged', () => {
+    recordHistory()
+    handleAutoInstrumental()
+  })
+  global.state_event.on('configUpdated', (keys) => {
+    if (keys.includes('tv.ktvOneSong') && settingState.setting['tv.ktvOneSong']) {
+      applyKtvQueueOrder(true)
+    }
+    if (!keys.includes('tv.ktvMode')) return
+    if (!settingState.setting['tv.ktvMode']) {
+      clearAutoSwitchTimer()
+      return
+    }
+    handleAutoInstrumental()
   })
 }
 

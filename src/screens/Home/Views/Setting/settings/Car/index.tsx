@@ -1,7 +1,7 @@
 import { memo } from 'react'
 
 import Section from '../../components/Section'
-import CarMode from './CarMode'
+import BigScreenMode from './BigScreenMode'
 import CarLyricMode from './CarLyricMode'
 import IsKeepScreenOn from './IsKeepScreenOn'
 import IsAutoResumeOnBluetooth from './IsAutoResumeOnBluetooth'
@@ -23,7 +23,7 @@ export default memo(() => {
 
   return (
     <Section title={t('setting_car')}>
-      <CarMode />
+      <BigScreenMode />
       <CarLyricMode />
       <IsKeepScreenOn />
       <IsAutoResumeOnBluetooth />

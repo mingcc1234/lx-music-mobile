@@ -1,10 +1,11 @@
 import settingState from '@/store/setting/state'
-import { isTvModeActive } from '@/core/tv'
+import { isBigScreenModeActive } from '@/core/car'
 import { initKtv, syncKtvServer } from '@/core/ktv'
 
 const shouldStartKtvServer = (): boolean => {
+  if (settingState.setting['car.remoteControl']) return true
   if (!settingState.setting['tv.qrOrder']) return false
-  return isTvModeActive() || !!settingState.setting['tv.ktvMode']
+  return isBigScreenModeActive() || !!settingState.setting['tv.ktvMode']
 }
 
 /**
@@ -15,7 +16,12 @@ export default () => {
   void syncKtvServer(shouldStartKtvServer())
 
   global.state_event.on('configUpdated', (keys) => {
-    if (!keys.includes('tv.mode') && !keys.includes('tv.ktvMode') && !keys.includes('tv.qrOrder')) return
+    if (
+      !keys.includes('car.mode') &&
+      !keys.includes('car.remoteControl') &&
+      !keys.includes('tv.ktvMode') &&
+      !keys.includes('tv.qrOrder')
+    ) return
     void syncKtvServer(shouldStartKtvServer())
   })
 }

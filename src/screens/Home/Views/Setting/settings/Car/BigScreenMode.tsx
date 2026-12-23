@@ -10,7 +10,8 @@ import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { updateSetting } from '@/core/common'
 import { refreshTheme } from '@/core/theme'
-import { getCarInfoCache, isCarEnvironment } from '@/core/car'
+import { getCarInfoCache, isCarEnvironment, isTvEnvironmentDetected } from '@/core/car'
+import { getTvInfoCache } from '@/core/tv'
 
 type ModeType = LX.AppSetting['car.mode']
 
@@ -48,8 +49,10 @@ const Item = ({ id, label }: {
 export default memo(() => {
   const t = useI18n()
   const theme = useTheme()
-  const detected = isCarEnvironment()
-  const info = getCarInfoCache()
+  const isCar = isCarEnvironment()
+  const isTv = isTvEnvironmentDetected()
+  const detected = isCar || isTv
+  const info = isTv ? getTvInfoCache() : getCarInfoCache()
 
   return (
     <SubTitle title={t('setting_car_mode')}>

@@ -53,6 +53,7 @@ export default memo(({
       ref={ref}
       onLayout={onLayout}
       collapsable={false}
+      focusable={false}
       style={[
         styles.wrap,
         {
@@ -63,12 +64,7 @@ export default memo(({
         style,
         focused && {
           borderColor: theme['c-primary'],
-          backgroundColor: theme['c-primary-alpha-800'],
-          elevation: 8,
-          shadowColor: theme['c-primary'],
-          shadowOpacity: 0.45,
-          shadowRadius: 10,
-          shadowOffset: { width: 0, height: 0 },
+          backgroundColor: theme['c-primary-alpha-600'],
         },
       ]}
     >

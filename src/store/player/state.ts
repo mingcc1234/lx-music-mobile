@@ -13,9 +13,17 @@ export interface InitState {
      */
     isTempPlay: boolean
     /**
-     * K歌点歌用户标识（用于一人一首歌限制）
+     * K歌点歌用户标识（用于轮流演唱排序）
      */
     ktvOwnerId?: string
+    /**
+     * K歌点歌用户昵称
+     */
+    ktvOwnerName?: string
+    /**
+     * 是否以伴奏版本演唱
+     */
+    ktvInstrumental?: boolean
   }
   playInfo: LX.Player.PlayInfo
   musicInfo: LX.Player.MusicInfo

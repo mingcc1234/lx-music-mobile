@@ -1986,6 +1986,28 @@ public class CarModule extends ReactContextBaseJavaModule {
         if (queryIndex >= 0) action = action.substring(0, queryIndex);
       }
 
+      if (action == null || action.isEmpty()) {
+        if ("/".equals(path) || "/index.html".equals(path) || "/remote".equals(path) || "/remote/".equals(path) || "/remote.html".equals(path)) {
+          String localIp = null;
+          try {
+            localIp = findLocalIpv4Address();
+          } catch (Exception ignored) {
+          }
+          if (localIp != null && !localIp.isEmpty()) {
+            String location = "http://" + localIp + ":8767/remote";
+            String header = "HTTP/1.1 302 Found\r\n" +
+              "Location: " + location + "\r\n" +
+              "Content-Length: 0\r\n" +
+              "Cache-Control: no-store\r\n" +
+              "Connection: close\r\n\r\n";
+            OutputStream out = socket.getOutputStream();
+            out.write(header.getBytes("UTF-8"));
+            out.flush();
+            return;
+          }
+        }
+      }
+
       String body;
       String contentType;
       if (action != null && !action.isEmpty()) {

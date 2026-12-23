@@ -194,6 +194,34 @@ export const playMusic = (musicInfo: LX.Player.PlayMusic, url: string, time: num
   })
 }
 
+/**
+ * 无缝替换当前播放音轨：不主动暂停旧音轨，直接切到新音轨并定位到原播放进度
+ */
+export const replaceTrackSeamless = async(musicInfo: LX.Player.PlayMusic, url: string, time: number, shouldPlay: boolean) => {
+  const tracks = buildTracks(musicInfo, url)
+  const track = tracks[0]
+  const currentTrackIndex = await TrackPlayer.getCurrentTrack()
+  await TrackPlayer.add(tracks).then(() => list.push(...tracks))
+  const queue = await TrackPlayer.getQueue() as LX.Player.Track[]
+  const newIndex = queue.findIndex(t => t.id == track.id)
+  if (newIndex < 0) return
+  await TrackPlayer.skip(newIndex)
+  if (time > 0) await TrackPlayer.seekTo(time)
+  if (shouldPlay) {
+    if (currentTrackIndex == null) {
+      await playWithFade()
+    } else {
+      await TrackPlayer.setVolume(settingState.setting['player.volume'])
+      await TrackPlayer.play()
+    }
+  } else {
+    await TrackPlayer.pause()
+  }
+  if (queue.length > 2) {
+    void TrackPlayer.remove(Array(queue.length - 2).fill(null).map((_, i) => i)).then(() => list.splice(0, list.length - 2))
+  }
+}
+
 // let musicId = null
 // let duration = 0
 let prevArtwork: string | undefined

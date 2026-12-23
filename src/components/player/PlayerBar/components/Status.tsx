@@ -10,7 +10,8 @@ export default ({ autoUpdate }: { autoUpdate: boolean }) => {
   const isPlay = useIsPlay()
   // console.log('render status')
 
-  const status = isPlay ? text : statusText
+  // 有加载/换源/预缓存等操作状态时优先展示操作提示
+  const status = statusText || (isPlay ? text : '')
 
   return <Text numberOfLines={1} size={12}>{status}</Text>
 }

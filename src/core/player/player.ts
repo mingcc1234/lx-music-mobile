@@ -1,4 +1,6 @@
-import { isInitialized, initial as playerInitial, isEmpty, setPause, setPlay, setResource, setStop, initTrackInfo } from '@/plugins/player'
+import { isInitialized, initial as playerInitial, isEmpty, setPause, setPlay, setResource, setResourceSeamless, setStop, initTrackInfo, getPosition } from '@/plugins/player'
+import { delayUpdateMusicInfo } from '@/plugins/player/playList'
+import { setProgress as setPlayerProgress } from './progress'
 import {
   setStatusText,
 } from '@/core/player/playStatus'
@@ -37,6 +39,7 @@ import {
   isInstrumentalModeEnabled,
   setActiveInstrumentalSwitch,
 } from '@/core/instrumental'
+import { discardPreCachedMusic, takePreCachedMusicPath } from '@/core/player/preCache'
 
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
 
@@ -116,6 +119,19 @@ const delayRetry = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, i
   })
 }
 const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh = false, isRetryed = false, requestSeq = gettingUrlRequestSeq): Promise<string | null> => {
+  if (!('progress' in musicInfo) && musicInfo.source != 'local') {
+    if (isRefresh) {
+      // 刷新链接时丢弃预缓存，避免继续使用可能损坏的本地文件
+      discardPreCachedMusic(musicInfo)
+    } else {
+      const cachedPath = await takePreCachedMusicPath(musicInfo)
+      if (cachedPath) {
+        if (global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) return null
+        setStatusText(global.i18n.t('player__precache_hit'))
+        return cachedPath
+      }
+    }
+  }
   // this.musicInfo.url = await getMusicPlayUrl(targetSong, type)
   setStatusText(global.i18n.t('player__getting_url'))
   addLoadTimeout()
@@ -197,6 +213,69 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
       clearLoadTimeout()
     }
   })
+}
+
+/**
+ * 无缝切换当前播放歌曲：先解析新歌曲链接（期间当前歌曲继续播放），
+ * 解析成功后不暂停当前播放，直接切到新音轨并保持原播放进度与播放状态
+ */
+export const switchMusicInPlace = async(nextMusicInfo: LX.Player.PlayMusic): Promise<boolean> => {
+  const sourceMusicInfo = playerState.playMusicInfo.musicInfo
+  if (!sourceMusicInfo) return false
+  const sourceId = sourceMusicInfo.id
+  let url = ''
+  try {
+    url = await getMusicUrl({ musicInfo: nextMusicInfo })
+  } catch (err) {
+    console.log(err)
+    return false
+  }
+  if (!url || playerState.playMusicInfo.musicInfo?.id !== sourceId) return false
+  if (!isInitialized()) return false
+  let position = playerState.progress.nowPlayTime
+  try {
+    const currentPosition = await getPosition()
+    if (Number.isFinite(currentPosition) && currentPosition >= 0) position = currentPosition
+  } catch {}
+  if (playerState.playMusicInfo.musicInfo?.id !== sourceId) return false
+  const playMusicInfo = playerState.playMusicInfo
+  const listId = playMusicInfo.listId ?? null
+  const maxTime = playerState.progress.maxPlayTime
+  const shouldPlay = playerState.isPlay
+  setPlayMusicInfo(
+    listId,
+    nextMusicInfo,
+    true,
+    playMusicInfo.ktvOwnerId,
+    playMusicInfo.ktvOwnerName,
+  )
+  setPlayerProgress(position, maxTime)
+  void getPicPath({ musicInfo: nextMusicInfo, listId }).then((picUrl) => {
+    if (nextMusicInfo.id != playerState.playMusicInfo.musicInfo?.id || playerState.musicInfo.pic == picUrl || playerState.loadErrorPicUrl == picUrl) return
+    setMusicInfo({ pic: picUrl })
+    global.app_event.picUpdated()
+    delayUpdateMusicInfo(playerState.musicInfo)
+  })
+  void getLyricInfo({ musicInfo: nextMusicInfo }).then((lyricInfo) => {
+    if (nextMusicInfo.id != playerState.playMusicInfo.musicInfo?.id) return
+    setMusicInfo({
+      lrc: lyricInfo.lyric,
+      tlrc: lyricInfo.tlyric,
+      lxlrc: lyricInfo.lxlyric,
+      rlrc: lyricInfo.rlyric,
+      rawlrc: lyricInfo.rawlrcInfo.lyric,
+    })
+    global.app_event.lyricUpdated()
+  }).catch((err) => {
+    console.log(err)
+    if (nextMusicInfo.id != playerState.playMusicInfo.musicInfo?.id) return
+    setStatusText(global.i18n.t('lyric__load_error'))
+  })
+  await setResourceSeamless(nextMusicInfo, url, position, shouldPlay)
+  delayUpdateMusicInfo(playerState.musicInfo)
+  if (shouldPlay) global.app_event.play()
+  else global.app_event.pause()
+  return true
 }
 
 // 恢复上次播放的状态
@@ -313,7 +392,7 @@ const handlePlay = async() => {
     if (playerState.playMusicInfo.musicInfo !== musicInfo) return
     if (accompaniment && isInstrumentalModeEnabled()) {
       const listId = playMusicInfo.listId ?? null
-      setPlayMusicInfo(listId, accompaniment, true, playMusicInfo.ktvOwnerId)
+      setPlayMusicInfo(listId, accompaniment, true, playMusicInfo.ktvOwnerId, playMusicInfo.ktvOwnerName)
       setActiveInstrumentalSwitch({
         original: musicInfo,
         originalListId: listId,
@@ -487,7 +566,7 @@ export const getNextPlayMusicInfo = async(): Promise<LX.Player.PlayMusicInfo | n
 }
 
 const handlePlayNext = async(playMusicInfo: LX.Player.PlayMusicInfo) => {
-  setPlayMusicInfo(playMusicInfo.listId, playMusicInfo.musicInfo, playMusicInfo.isTempPlay, playMusicInfo.ktvOwnerId)
+  setPlayMusicInfo(playMusicInfo.listId, playMusicInfo.musicInfo, playMusicInfo.isTempPlay, playMusicInfo.ktvOwnerId, playMusicInfo.ktvOwnerName, playMusicInfo.ktvInstrumental)
   await handlePlay()
 }
 /**

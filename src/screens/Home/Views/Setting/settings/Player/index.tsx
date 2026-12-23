@@ -8,6 +8,7 @@ import IsSurroundSound from './IsSurroundSound'
 import IsVocalClarity from './IsVocalClarity'
 import IsOfflineMode from './IsOfflineMode'
 import IsAutoSourceSwitch from './IsAutoSourceSwitch'
+import IsPreCacheNext from './IsPreCacheNext'
 import PlayHighQuality from './PlayHighQuality'
 import IsHandleAudioFocus from './IsHandleAudioFocus'
 import IsEnableAudioOffload from './IsEnableAudioOffload'
@@ -35,6 +36,7 @@ export default memo(() => {
       <IsVocalClarity />
       <IsOfflineMode />
       <IsAutoSourceSwitch />
+      <IsPreCacheNext />
       <IsAutoCleanPlayedList />
       <IsHandleAudioFocus />
       <IsEnableAudioOffload />

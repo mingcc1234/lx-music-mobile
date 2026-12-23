@@ -20,6 +20,8 @@
     "clear": "cd android && gradlew.bat clean",
     "clear:full": "git clean -fdx -e android/keystore.properties -e android/app/*.keystore",
     "build:theme": "node src/theme/themes/createThemes.js",
+    "ktv:bridge": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ktv-emulator-bridge.ps1",
+    "ktv:bridge:watch": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ktv-emulator-bridge.ps1 -Watch",
     "publish": "node publish"
   },
   "engines": {

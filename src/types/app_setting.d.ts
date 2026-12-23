@@ -187,6 +187,11 @@ declare global {
       'player.autoSourceSwitch': boolean
 
       /**
+       * 预缓存下一首歌曲音频
+       */
+      'player.preCacheNext': boolean
+
+      /**
        * 音量大小
        */
       'player.volume': number
@@ -412,7 +417,7 @@ declare global {
       'sync.enable': boolean
 
       /**
-       * 车机模式（auto: 自动识别，on: 强制开启，off: 关闭）
+       * 大屏模式（auto: 自动识别车机/电视，on: 强制开启，off: 关闭）
        */
       'car.mode': 'auto' | 'on' | 'off'
 
@@ -472,11 +477,6 @@ declare global {
       'car.receiveApk': boolean
 
       /**
-       * 电视大屏模式（auto: 自动识别，on: 强制开启，off: 关闭）
-       */
-      'tv.mode': 'auto' | 'on' | 'off'
-
-      /**
        * K歌模式（播放页全屏大字歌词 + 扫码点歌）
        */
       'tv.ktvMode': boolean
@@ -487,7 +487,7 @@ declare global {
       'tv.qrOrder': boolean
 
       /**
-       * 一人一首歌：限制每个点歌用户同时只能点一首歌
+       * 轮流演唱（一人一首）：待播队列按点歌人轮流排列
        */
       'tv.ktvOneSong': boolean
 
@@ -495,6 +495,21 @@ declare global {
        * K歌播放界面显示播放时间
        */
       'tv.ktvShowTime': boolean
+
+      /**
+       * K歌歌词显示模式（single-line: 双行歌词，full: 全屏滚动歌词）
+       */
+      'tv.ktvLyricMode': 'single-line' | 'full'
+
+      /**
+       * K歌模式自动切换伴奏
+       */
+      'tv.ktvAutoInstrumental': boolean
+
+      /**
+       * KTV音效预设（低音增强、环绕、人声清晰度）
+       */
+      'tv.ktvSoundEffect': boolean
     }
   }
 }

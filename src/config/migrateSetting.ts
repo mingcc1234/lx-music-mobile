@@ -85,5 +85,22 @@ export const migrateSetting = (setting: any): Partial<LX.AppSetting> => {
   if (setting.version == '2.6') {
     setting.version = '2.7'
   }
+  if (setting.version == '2.7') {
+    setting.version = '2.8'
+  }
+  if (setting.version == '2.8') {
+    setting.version = '2.9'
+    // 合并电视大屏模式与车机模式为统一的「大屏模式」
+    const carMode = setting['car.mode'] as string | undefined
+    const tvMode = (setting as Record<string, unknown>)['tv.mode'] as string | undefined
+    if (carMode == 'on' || tvMode == 'on') setting['car.mode'] = 'on'
+    else if (carMode == 'off' && (tvMode == 'off' || tvMode == null)) setting['car.mode'] = 'off'
+    else if (carMode == null && tvMode == 'off') setting['car.mode'] = 'off'
+    else setting['car.mode'] = 'auto'
+    delete (setting as Record<string, unknown>)['tv.mode']
+  }
+  if (setting.version == '2.9') {
+    setting.version = '2.10'
+  }
   return setting
 }

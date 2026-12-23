@@ -79,16 +79,22 @@ export const switchCurrentMusicSource = async(): Promise<boolean> => {
     toast(global.i18n.t('car_switch_source_failed'), 'short')
     return false
   }
-  toast(global.i18n.t('car_switch_source_doing'), 'short')
+  const switchingText = global.i18n.t('car_switch_source_doing')
+  setStatusText(switchingText)
+  toast(switchingText, 'short')
   const playTime = playerState.progress.nowPlayTime
 
   const result = await switchMusicSource(musicInfo, true)
   if (result) {
-    if (playerState.musicInfo.id !== musicInfo.id) return false
+    if (playerState.musicInfo.id !== musicInfo.id) {
+      if (playerState.statusText === switchingText) setStatusText('')
+      return false
+    }
     setResource(musicInfo, result.url, playTime)
     toast(global.i18n.t('car_switch_source_success', { name: result.name }), 'short')
     return true
   }
+  if (playerState.statusText === switchingText) setStatusText('')
   toast(global.i18n.t('car_switch_source_failed'), 'long')
   return false
 }
@@ -106,11 +112,19 @@ export const switchSourceForPlayError = async(musicInfo: LX.Music.MusicInfo | LX
   if (!settingState.setting['player.autoSourceSwitch']) return false
   if (settingState.setting['player.offlineMode']) return false
   isAutoSwitching = true
+  const switchingText = global.i18n.t('toggle_source_try')
+  setStatusText(switchingText)
   try {
     const playTime = playerState.progress.nowPlayTime
     const result = await switchMusicSource(musicInfo)
-    if (!result) return false
-    if (playerState.musicInfo.id !== musicInfo.id) return false
+    if (!result) {
+      if (playerState.statusText === switchingText) setStatusText('')
+      return false
+    }
+    if (playerState.musicInfo.id !== musicInfo.id) {
+      if (playerState.statusText === switchingText) setStatusText('')
+      return false
+    }
     setResource(musicInfo, result.url, playTime)
     toast(global.i18n.t('car_switch_source_success', { name: result.name }), 'short')
     return true

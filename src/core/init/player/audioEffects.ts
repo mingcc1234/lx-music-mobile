@@ -7,14 +7,20 @@ const EFFECT_KEYS: Array<keyof LX.AppSetting> = [
   'player.bassBoost',
   'player.surroundSound',
   'player.vocalClarity',
+  'tv.ktvMode',
+  'tv.ktvSoundEffect',
 ]
 
 export default () => {
+  const isKtvSoundEffectActive = () => (
+    settingState.setting['tv.ktvSoundEffect'] && settingState.setting['tv.ktvMode']
+  )
   const apply = () => {
+    const ktvSoundEffect = isKtvSoundEffectActive()
     setAudioEffects(
-      settingState.setting['player.bassBoost'],
-      settingState.setting['player.surroundSound'],
-      settingState.setting['player.vocalClarity'],
+      settingState.setting['player.bassBoost'] || ktvSoundEffect,
+      settingState.setting['player.surroundSound'] || ktvSoundEffect,
+      settingState.setting['player.vocalClarity'] || ktvSoundEffect,
     )
   }
 
@@ -23,7 +29,8 @@ export default () => {
     apply()
     const hasEffect = settingState.setting['player.bassBoost'] ||
       settingState.setting['player.surroundSound'] ||
-      settingState.setting['player.vocalClarity']
+      settingState.setting['player.vocalClarity'] ||
+      isKtvSoundEffectActive()
     if (hasEffect && settingState.setting['player.isEnableAudioOffload']) {
       updateSetting({ 'player.isEnableAudioOffload': false })
       toast(global.i18n.t('setting_play_audio_effects_offload_tip'), 'long')
