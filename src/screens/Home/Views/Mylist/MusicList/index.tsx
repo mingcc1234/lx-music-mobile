@@ -1,6 +1,7 @@
-import { useCallback, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import listState from '@/store/list/state'
+import { useActiveListId } from '@/store/list/hook'
 import ListMenu, { type ListMenuType, type Position, type SelectInfo } from './ListMenu'
 import { clearMusicUrl, handleDislikeMusic, handlePlay, handlePlayLater, handleRemove, handleShare, handleShowMusicSourceDetail, handleUpdateMusicInfo, handleUpdateMusicPosition } from './listAction'
 import List, { type ListType } from './List'
@@ -19,6 +20,8 @@ import MusicToggleModal, { type MusicToggleModalType } from './MusicToggleModal'
 
 export default () => {
   // const t = useI18n()
+  const activeListId = useActiveListId()
+  const [isDuetFilter, setIsDuetFilter] = useState(false)
   const activeListRef = useRef<ActiveListType>(null)
   const listMusicSearchRef = useRef<ListMusicSearchType>(null)
   const listRef = useRef<ListType>(null)
@@ -35,6 +38,14 @@ export default () => {
   const isShowSearchBarModeBar = useRef(false)
   const selectedInfoRef = useRef<SelectInfo>()
   // console.log('render index list')
+
+  useEffect(() => {
+    setIsDuetFilter(false)
+  }, [activeListId])
+
+  const handleToggleDuetFilter = useCallback(() => {
+    setIsDuetFilter(isActive => !isActive)
+  }, [])
 
   const hancelMultiSelect = useCallback(() => {
     if (isShowSearchBarModeBar.current) {
@@ -122,7 +133,13 @@ export default () => {
   return (
     <View style={styles.container}>
       <View style={{ zIndex: 2 }}>
-        <ActiveList ref={activeListRef} onShowSearchBar={handleShowSearch} onScrollToTop={hancelScrollToTop} />
+        <ActiveList
+          ref={activeListRef}
+          onShowSearchBar={handleShowSearch}
+          onScrollToTop={hancelScrollToTop}
+          isDuetFilter={isDuetFilter}
+          onToggleDuetFilter={handleToggleDuetFilter}
+        />
         <MultipleModeBar
           ref={multipleModeBarRef}
           onSwitchMode={hancelSwitchSelectMode}
@@ -138,12 +155,14 @@ export default () => {
       <View style={{ flex: 1 }} onLayout={onLayout}>
         <List
           ref={listRef}
+          isDuetFilter={isDuetFilter}
           onShowMenu={showMenu}
           onMuiltSelectMode={hancelMultiSelect}
           onSelectAll={isAll => multipleModeBarRef.current?.setIsSelectAll(isAll)}
         />
         <ListMusicSearch
           ref={listMusicSearchRef}
+          isDuetFilter={isDuetFilter}
           onScrollToInfo={handleScrollToInfo}
         />
       </View>

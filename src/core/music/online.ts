@@ -54,9 +54,14 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
 
   //   // return Promise.reject(new Error('该歌曲没有可播放的音频'))
   // }
+  const requestedQuality = quality ?? settingState.setting['player.playQuality']
   const targetQuality = quality ?? getPlayQuality(settingState.setting['player.playQuality'], musicInfo)
   const isOfflineMode = settingState.setting['player.offlineMode']
-  const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
+  // 全音源匹配模式下缓存可能按各音源实际返回音质保存，先按实际可播放音质查找缓存
+  let cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
+  if (!cachedUrl && requestedQuality !== targetQuality) {
+    cachedUrl = await getStoreMusicUrl(musicInfo, requestedQuality)
+  }
   if (cachedUrl && !isRefresh) {
     if (isOfflineMode) {
       try {

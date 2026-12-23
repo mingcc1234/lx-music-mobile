@@ -36,6 +36,10 @@ declare global {
           * 是否属于 “稍后播放”
           */
         isTempPlay: boolean
+        /**
+         * K歌点歌用户标识（用于一人一首歌限制）
+         */
+        ktvOwnerId?: string
       }>
 
       interface PlayInfo {
@@ -66,6 +70,10 @@ declare global {
          * 是否添加到列表顶部
          */
         isTop?: boolean
+        /**
+         * K歌点歌用户标识（用于一人一首歌限制）
+         */
+        ktvOwnerId?: string
       }
 
       interface SavedPlayInfo {

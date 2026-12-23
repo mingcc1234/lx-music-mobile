@@ -8,11 +8,12 @@ import { windowSizeTools } from './utils/windowSizeTools'
 import { listenLaunchEvent } from './navigation/regLaunchedEvent'
 import { tipDialog } from './utils/tools'
 import { initCar } from './core/car'
+import { initTv } from './core/tv'
 
 console.log('starting app...')
 listenLaunchEvent()
 
-void Promise.all([getFontSize(), windowSizeTools.init(), initCar()]).then(async([fontSize]) => {
+void Promise.all([getFontSize(), windowSizeTools.init(), initCar(), initTv()]).then(async([fontSize]) => {
   global.lx.fontSize = fontSize
   bootLog('Font size setting loaded.')
 

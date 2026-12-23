@@ -67,6 +67,16 @@ public class PhoneMusicListenerService extends NotificationListenerService {
   @Override
   public void onNotificationRemoved(StatusBarNotification sbn) {
     if (sbn == null) return;
+    try {
+      MediaMeta cached = cachedMeta;
+      if (cached != null && sbn.getPackageName() != null && sbn.getPackageName().equals(cached.packageName)) {
+        MediaMeta removed = extractMeta(sbn);
+        if (removed != null && removed.title.equals(cached.title) && removed.artist.equals(cached.artist)) {
+          cachedMeta = null;
+        }
+      }
+    } catch (Exception ignored) {
+    }
     CarModule.notifyPhoneMusicChanged();
   }
 

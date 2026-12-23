@@ -24,3 +24,9 @@ export const removeTempPlayList = (index: number) => {
 export const clearTempPlayeList = () => {
   playerActions.clearTempPlayeList()
 }
+/**
+ * 随机打乱稍后播放列表
+ */
+export const shuffleTempPlayList = () => {
+  playerActions.shuffleTempPlayList()
+}

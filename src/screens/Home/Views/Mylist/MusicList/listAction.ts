@@ -16,6 +16,13 @@ import { clearMusicUrlByMusic } from '@/utils/data'
 export const handlePlay = (listId: SelectInfo['listId'], index: SelectInfo['index']) => {
   void playList(listId, index)
 }
+
+const SINGER_SPLIT_RXP = /、|&|;|；|\/|,|，|\||\s+(?:feat\.?|ft\.?)\s+/i
+export const isDuetMusic = (musicInfo: LX.Music.MusicInfo) => {
+  if (!musicInfo.singer) return false
+  const singers = new Set(musicInfo.singer.split(SINGER_SPLIT_RXP).map(s => s.trim()).filter(Boolean))
+  return singers.size === 2
+}
 export const handlePlayLater = (listId: SelectInfo['listId'], musicInfo: SelectInfo['musicInfo'], selectedList: SelectInfo['selectedList'], onCancelSelect: () => void) => {
   if (selectedList.length) {
     addTempPlayList(selectedList.map(s => ({ listId, musicInfo: s })))

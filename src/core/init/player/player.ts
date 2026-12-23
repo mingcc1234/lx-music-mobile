@@ -6,6 +6,12 @@ import { setStop } from '@/plugins/player'
 import { delayUpdateMusicInfo } from '@/plugins/player/playList'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
+import {
+  isPreviewSourceSwitching,
+  isShortPreviewMusic,
+  switchSourceForShortPreview,
+  waitForPreviewSourceSwitch,
+} from '@/core/carSourceSwitch'
 
 
 export default async(setting: LX.AppSetting) => {
@@ -17,17 +23,41 @@ export default async(setting: LX.AppSetting) => {
     if (global.lx.isPlayedStop) void pause()
   }
 
+  const finishHandleEnded = () => {
+    global.app_event.setProgress(0)
+    setStatusText(global.i18n.t('player__end'))
+    void playNext(true)
+  }
+
   const handleEnded = () => {
     // setTimeout(() => {
     if (global.lx.isPlayedStop) {
       setStatusText(global.i18n.t('player__end'))
       return
     }
+    const musicInfo = playerState.playMusicInfo.musicInfo
+    if (musicInfo) {
+      const actualDuration = playerState.progress.maxPlayTime || playerState.progress.nowPlayTime
+      if (isShortPreviewMusic(musicInfo, actualDuration)) {
+        if (isPreviewSourceSwitching()) {
+          void waitForPreviewSourceSwitch().then((switched) => {
+            if (switched || playerState.playMusicInfo.musicInfo?.id !== musicInfo.id) return
+            finishHandleEnded()
+          })
+          return
+        }
+        void switchSourceForShortPreview(musicInfo).then((switched) => {
+          if (switched || playerState.playMusicInfo.musicInfo?.id !== musicInfo.id) return
+          finishHandleEnded()
+        }).catch(() => {
+          if (playerState.playMusicInfo.musicInfo?.id === musicInfo.id) finishHandleEnded()
+        })
+        return
+      }
+    }
     // resetPlayerMusicInfo()
     // global.app_event.stop()
-    global.app_event.setProgress(0)
-    setStatusText(global.i18n.t('player__end'))
-    void playNext(true)
+    finishHandleEnded()
     // })
   }
 

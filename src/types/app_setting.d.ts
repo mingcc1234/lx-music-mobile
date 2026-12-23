@@ -157,6 +157,21 @@ declare global {
       'player.volumeFade': boolean
 
       /**
+       * 虚拟低音 / 低音增强
+       */
+      'player.bassBoost': boolean
+
+      /**
+       * 声场校正 / 座舱环绕
+       */
+      'player.surroundSound': boolean
+
+      /**
+       * 人声清晰度增强
+       */
+      'player.vocalClarity': boolean
+
+      /**
        * 切歌时语音播报歌名
        */
       'player.voiceAnnounce': boolean
@@ -455,6 +470,31 @@ declare global {
        * 允许手机主动推送安装包到本机（车机端）
        */
       'car.receiveApk': boolean
+
+      /**
+       * 电视大屏模式（auto: 自动识别，on: 强制开启，off: 关闭）
+       */
+      'tv.mode': 'auto' | 'on' | 'off'
+
+      /**
+       * K歌模式（播放页全屏大字歌词 + 扫码点歌）
+       */
+      'tv.ktvMode': boolean
+
+      /**
+       * 开启扫码点歌局域网服务
+       */
+      'tv.qrOrder': boolean
+
+      /**
+       * 一人一首歌：限制每个点歌用户同时只能点一首歌
+       */
+      'tv.ktvOneSong': boolean
+
+      /**
+       * K歌播放界面显示播放时间
+       */
+      'tv.ktvShowTime': boolean
     }
   }
 }

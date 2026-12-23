@@ -12,6 +12,7 @@ import com.facebook.react.bridge.ReactContext;
 import com.reactnativenavigation.NavigationActivity;
 
 import cn.toside.music.mobile.car.CarModule;
+import cn.toside.music.mobile.tv.TvModule;
 
 public class MainActivity extends NavigationActivity {
 
@@ -48,6 +49,7 @@ public class MainActivity extends NavigationActivity {
 
   @Override
   public boolean dispatchKeyEvent(KeyEvent event) {
+    if (TvModule.handleRemoteKeyEvent(this, event)) return true;
     if (handleMediaKeyEvent(event)) return true;
     return super.dispatchKeyEvent(event);
   }

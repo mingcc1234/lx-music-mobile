@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from 'react'
 import { AppState, StyleSheet, TouchableOpacity, View } from 'react-native'
+import BackgroundTimer from 'react-native-background-timer'
 import Image from '@/components/common/Image'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
@@ -13,12 +14,13 @@ import { useWindowSize } from '@/utils/hooks'
 import { playNext, playPrev, togglePlay } from '@/core/player/player'
 import { screenkeepAwake, screenUnkeepAwake } from '@/utils/nativeModules/utils'
 import { pop } from '@/navigation'
-import { setComponentId } from '@/core/common'
+import { setComponentId, updateSetting } from '@/core/common'
 import { COMPONENT_IDS } from '@/config/constant'
 import { useStatusbarHeight } from '@/store/common/hook'
-import { formatMusicName } from '@/utils/tools'
+import { formatMusicName, toast } from '@/utils/tools'
 import PlayModeSelectBtn from '@/components/player/PlayModeSelectBtn'
 import { switchCurrentMusicSource } from '@/core/carSourceSwitch'
+import { isAccompanimentName, switchInstrumentalVersion } from '@/core/instrumentalSwitch'
 import { useI18n } from '@/lang'
 import { usePhoneMusicPlayback } from '@/store/phoneMusic/hook'
 import { sendPhoneMusicCommand } from '@/core/phoneMusic'
@@ -39,7 +41,12 @@ const ControlBtn = ({ icon, size, onPress, primary = false }: {
         width: size,
         height: size,
         borderRadius: size / 2,
-        backgroundColor: primary ? theme['c-primary-alpha-800'] : 'transparent',
+        backgroundColor: primary ? theme['c-primary-alpha-800'] : theme['c-primary-alpha-900'],
+        elevation: primary ? 4 : 0,
+        shadowColor: '#000',
+        shadowOpacity: primary ? 0.22 : 0,
+        shadowRadius: 6,
+        shadowOffset: { width: 0, height: 2 },
       }]}
     >
       <Icon name={icon} rawSize={Math.round(size * (primary ? 0.46 : 0.4))} color={theme['c-button-font']} />
@@ -58,18 +65,40 @@ export default memo(({ componentId }: { componentId: string }) => {
   const theme = useTheme()
   const keepScreenOn = useSettingValue('car.keepScreenOn')
   const drivingMode = useSettingValue('car.drivingMode')
+  const showTime = useSettingValue('tv.ktvShowTime')
   const allowProgressBarSeek = useSettingValue('common.allowProgressBarSeek')
   const downloadFileName = useSettingValue('download.fileName')
   const { width: winWidth, height: winHeight } = useWindowSize()
   const statusBarHeight = useStatusbarHeight()
   const t = useI18n()
   const [switchingSource, setSwitchingSource] = useState(false)
+  const [switchingInstrumental, setSwitchingInstrumental] = useState(false)
+  const [clockText, setClockText] = useState(() => {
+    const now = new Date()
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+  })
   const phoneMusic = usePhoneMusicPlayback()
   const isPhoneMode = phoneMusic.active
+  const instrumentalActive = isAccompanimentName(musicInfo.name)
 
   useEffect(() => {
     setComponentId(COMPONENT_IDS.playDetail, componentId)
   }, [componentId])
+
+  useEffect(() => {
+    let timer: number | null = null
+    const tick = () => {
+      const now = new Date()
+      setClockText(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`)
+      // 对齐到下一分钟更新，避免每秒重渲染
+      const delay = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 100
+      timer = BackgroundTimer.setTimeout(tick, Math.max(delay, 1000))
+    }
+    tick()
+    return () => {
+      if (timer != null) BackgroundTimer.clearTimeout(timer)
+    }
+  }, [])
 
   useEffect(() => {
     if (!keepScreenOn) {
@@ -96,6 +125,14 @@ export default memo(({ componentId }: { componentId: string }) => {
     setSwitchingSource(true)
     void switchCurrentMusicSource().finally(() => {
       setSwitchingSource(false)
+    })
+  }
+
+  const handleSwitchInstrumental = () => {
+    if (switchingInstrumental) return
+    setSwitchingInstrumental(true)
+    void switchInstrumentalVersion().finally(() => {
+      setSwitchingInstrumental(false)
     })
   }
 
@@ -142,7 +179,7 @@ export default memo(({ componentId }: { componentId: string }) => {
   const controlsMarginTop = compact ? 4 : 10
   const controlsGap = compact ? 8 : 14
   const switchMarginTop = compact ? 6 : 12
-  const infoHeight = Math.ceil(titleSize * 1.5) + Math.ceil(singerSize * 1.5) + (compact ? 2 : 3)
+  const infoHeight = Math.ceil(titleSize * 1.5) + Math.ceil(singerSize * 1.5) + (compact ? 2 : 4)
   const progressRowHeight = Math.max(progressHeight, Math.ceil(timeSize * 1.5))
   const reservedHeight =
     (headerBtnSize + headerPadV * 2) +
@@ -171,7 +208,14 @@ export default memo(({ componentId }: { componentId: string }) => {
       <View style={{ ...styles.left, width: leftWidth, paddingHorizontal: leftPaddingH, paddingBottom: leftPaddingBottom }}>
         <View style={{ ...styles.header, paddingVertical: headerPadV }}>
           <TouchableOpacity
-            style={{ ...styles.backBtn, width: headerBtnSize, height: headerBtnSize, borderRadius: headerBtnSize / 2 }}
+            style={{
+              ...styles.backBtn,
+              width: headerBtnSize,
+              height: headerBtnSize,
+              borderRadius: headerBtnSize / 2,
+              backgroundColor: theme['c-primary-alpha-900'],
+              borderColor: theme['c-border-background'],
+            }}
             activeOpacity={0.6}
             onPress={handleBack}
           >
@@ -181,30 +225,34 @@ export default memo(({ componentId }: { componentId: string }) => {
         {
           drivingMode
             ? null
-            : isPhoneMode
-              ? (
-                  <View style={{ ...styles.picWrap, paddingVertical: coverPadding }}>
-                    <View style={[styles.phoneCover, {
-                      width: coverSize,
-                      height: coverSize,
-                      backgroundColor: theme['c-primary-light-900-alpha-200'],
-                    }]}>
-                      <Icon name="music_time" rawSize={Math.round(coverSize * 0.36)} color={theme['c-primary']} />
-                    </View>
-                  </View>
-                )
-              : (
-                  <View style={{ ...styles.picWrap, paddingVertical: coverPadding }}>
-                    <Image url={musicInfo.pic} style={{ width: coverSize, height: coverSize, borderRadius: compact ? 6 : 8 }} />
-                  </View>
-                )
+            : (
+              <View style={{ ...styles.picWrap, paddingVertical: coverPadding }}>
+                <View style={[styles.coverCard, {
+                  width: coverSize,
+                  height: coverSize,
+                  borderRadius: compact ? 12 : 16,
+                  backgroundColor: theme['c-primary-alpha-900'],
+                  borderColor: theme['c-border-background'],
+                }]}>
+                  {
+                    isPhoneMode
+                      ? <Icon name="music_time" rawSize={Math.round(coverSize * 0.36)} color={theme['c-primary']} />
+                      : <Image url={musicInfo.pic} style={{ width: coverSize, height: coverSize, borderRadius: compact ? 11 : 15 }} />
+                  }
+                </View>
+              </View>
+              )
         }
         <View style={{ ...styles.info, marginTop: infoMarginTop }}>
-          <Text numberOfLines={1} size={titleSize} color={theme['c-font']}>{title || '-'}</Text>
-          <Text numberOfLines={1} size={singerSize} color={theme['c-font-label']} style={{ marginTop: compact ? 2 : 3 }}>{singer}</Text>
+          <Text numberOfLines={1} size={titleSize} color={theme['c-font']} style={styles.title}>{title || '-'}</Text>
+          <Text numberOfLines={1} size={singerSize} color={theme['c-font-label']} style={{ marginTop: compact ? 2 : 4 }}>{singer}</Text>
         </View>
         <View style={{ ...styles.progressRow, marginTop: progressMarginTop }}>
-          <Text size={timeSize} color={theme['c-500']}>{nowStr}</Text>
+          {
+            showTime
+              ? <Text size={timeSize} color={theme['c-500']} style={styles.timeText}>{nowStr}</Text>
+              : null
+          }
           <View style={{ ...styles.progress, height: progressHeight }}>
             {
               isPhoneMode
@@ -214,7 +262,11 @@ export default memo(({ componentId }: { componentId: string }) => {
                   : <ProgressPlain progress={progress} duration={maxPlayTime} buffered={buffered} />
             }
           </View>
-          <Text size={timeSize} color={theme['c-500']}>{maxStr}</Text>
+          {
+            showTime
+              ? <Text size={timeSize} color={theme['c-500']} style={styles.timeText}>{maxStr}</Text>
+              : null
+          }
         </View>
         <View style={{ ...styles.controls, gap: controlsGap, marginTop: controlsMarginTop }}>
           {
@@ -234,53 +286,103 @@ export default memo(({ componentId }: { componentId: string }) => {
           isPhoneMode
             ? null
             : (
-                <TouchableOpacity
-                  activeOpacity={0.6}
-                  disabled={switchingSource}
-                  onPress={handleSwitchSource}
-                  style={[styles.switchBtn, {
-                    height: switchBtnHeight,
-                    marginTop: switchMarginTop,
-                    paddingHorizontal: compact ? 14 : 18,
-                    borderColor: theme['c-primary-alpha-800'],
-                    opacity: switchingSource ? 0.5 : 1,
-                  }]}
-                >
-                  <Icon name="share" rawSize={compact ? 16 : 18} color={theme['c-primary-font']} />
-                  <Text size={compact ? 13 : 15} color={theme['c-primary-font']} style={styles.switchBtnText}>{t('car_switch_source')}</Text>
-                </TouchableOpacity>
+                <View style={[styles.actionRow, { marginTop: switchMarginTop, gap: compact ? 8 : 12 }]}>
+                  <TouchableOpacity
+                    activeOpacity={0.6}
+                    disabled={switchingSource}
+                    onPress={handleSwitchSource}
+                    style={[styles.switchBtn, {
+                      flex: 1,
+                      height: switchBtnHeight,
+                      paddingHorizontal: compact ? 8 : 12,
+                      borderColor: theme['c-primary-alpha-800'],
+                      backgroundColor: theme['c-primary-alpha-900'],
+                      opacity: switchingSource ? 0.5 : 1,
+                    }]}
+                  >
+                    <Icon name="share" rawSize={compact ? 16 : 18} color={theme['c-primary-font']} />
+                    <Text size={compact ? 13 : 15} color={theme['c-primary-font']} style={styles.switchBtnText}>{t('car_switch_source')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    activeOpacity={0.6}
+                    disabled={switchingInstrumental}
+                    onPress={handleSwitchInstrumental}
+                    style={[styles.switchBtn, {
+                      flex: 1,
+                      height: switchBtnHeight,
+                      paddingHorizontal: compact ? 8 : 12,
+                      borderColor: instrumentalActive ? theme['c-primary-alpha-400'] : theme['c-primary-alpha-800'],
+                      backgroundColor: instrumentalActive ? theme['c-primary-alpha-800'] : theme['c-primary-alpha-900'],
+                      opacity: switchingInstrumental ? 0.5 : 1,
+                    }]}
+                  >
+                    <Icon name="music_time" rawSize={compact ? 16 : 18} color={theme['c-primary-font']} />
+                    <Text size={compact ? 13 : 15} color={theme['c-primary-font']} style={styles.switchBtnText}>
+                      {t(instrumentalActive ? 'car_switch_instrumental_original' : 'car_switch_instrumental')}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    activeOpacity={0.6}
+                    onPress={() => {
+                      updateSetting({ 'tv.ktvMode': true })
+                      toast(t('ktv_mode_on_tip'), 'short')
+                    }}
+                    style={[styles.switchBtn, {
+                      flex: 1,
+                      height: switchBtnHeight,
+                      paddingHorizontal: compact ? 8 : 12,
+                      borderColor: theme['c-primary-alpha-800'],
+                      backgroundColor: theme['c-primary-alpha-900'],
+                    }]}
+                  >
+                    <Icon name="music_time" rawSize={compact ? 16 : 18} color={theme['c-primary-font']} />
+                    <Text size={compact ? 13 : 15} color={theme['c-primary-font']} style={styles.switchBtnText}>{t('ktv_enter')}</Text>
+                  </TouchableOpacity>
+                </View>
               )
         }
       </View>
-      <View style={styles.right}>
+      <View style={{ ...styles.divider, backgroundColor: theme['c-border-background'], marginVertical: compact ? 14 : 26 }} />
+      <View style={{ ...styles.right, paddingLeft: compact ? 12 : 20, paddingRight: compact ? 16 : 24 }}>
         {
-          isPhoneMode
+          showTime
             ? (
-                <>
-                  {
-                    phoneMusic.listenerEnabled
-                      ? null
-                      : (
-                          <TouchableOpacity
-                            activeOpacity={0.6}
-                            onPress={() => { void openPhoneMusicAccessSettings() }}
-                            style={styles.accessTip}
-                          >
-                            <Text size={14} color={theme['c-primary']} style={styles.accessTipText}>
-                              {t('car_phone_music_access_needed')}
-                            </Text>
-                          </TouchableOpacity>
-                        )
-                  }
-                  <Lyric
-                    lines={phoneMusic.lyricLines}
-                    activeLine={phoneMusic.activeLine}
-                    emptyText={phoneMusic.lyricLoading ? t('car_phone_music_lyric_loading') : t('play_detail_no_lyric')}
-                  />
-                </>
+                <View style={styles.clockRow}>
+                  <Text size={compact ? 26 : 34} color={theme['c-font']} style={styles.clockText}>{clockText}</Text>
+                </View>
               )
-            : <Lyric />
+            : null
         }
+        <View style={styles.lyricWrap}>
+          {
+            isPhoneMode
+              ? (
+                  <>
+                    {
+                      phoneMusic.listenerEnabled
+                        ? null
+                        : (
+                            <TouchableOpacity
+                              activeOpacity={0.6}
+                              onPress={() => { void openPhoneMusicAccessSettings() }}
+                              style={styles.accessTip}
+                            >
+                              <Text size={14} color={theme['c-primary']} style={styles.accessTipText}>
+                                {t('car_phone_music_access_needed')}
+                              </Text>
+                            </TouchableOpacity>
+                          )
+                    }
+                    <Lyric
+                      lines={phoneMusic.lyricLines}
+                      activeLine={phoneMusic.activeLine}
+                      emptyText={phoneMusic.lyricLoading ? t('car_phone_music_lyric_loading') : t('play_detail_no_lyric')}
+                    />
+                  </>
+                )
+              : <Lyric />
+          }
+        </View>
       </View>
     </View>
   )
@@ -308,31 +410,44 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
   },
   picWrap: {
     flexShrink: 0,
     justifyContent: 'center',
     alignItems: 'center',
-    overflow: 'hidden',
   },
-  phoneCover: {
-    borderRadius: 8,
+  coverCard: {
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
   },
   info: {
     width: '100%',
     alignItems: 'center',
+    paddingHorizontal: 4,
+  },
+  title: {
+    textAlign: 'center',
   },
   progressRow: {
     width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
   },
+  timeText: {
+    minWidth: 36,
+    textAlign: 'center',
+  },
   progress: {
     flex: 1,
     justifyContent: 'center',
-    marginHorizontal: 10,
+    marginHorizontal: 8,
   },
   controls: {
     flexDirection: 'row',
@@ -341,6 +456,12 @@ const styles = StyleSheet.create({
   controlBtn: {
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  actionRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   switchBtn: {
     flexDirection: 'row',
@@ -352,11 +473,28 @@ const styles = StyleSheet.create({
   switchBtnText: {
     marginLeft: 6,
   },
+  divider: {
+    width: 1,
+    alignSelf: 'stretch',
+    opacity: 0.6,
+  },
   right: {
     flex: 1,
-    justifyContent: 'center',
-    paddingLeft: 8,
-    paddingRight: 16,
+    paddingLeft: 16,
+    paddingRight: 20,
+  },
+  clockRow: {
+    alignItems: 'flex-end',
+    paddingTop: 4,
+    paddingBottom: 4,
+  },
+  clockText: {
+    letterSpacing: 1.5,
+    fontWeight: '300',
+    fontVariant: ['tabular-nums'],
+  },
+  lyricWrap: {
+    flex: 1,
   },
   accessTip: {
     paddingVertical: 8,

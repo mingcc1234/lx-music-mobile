@@ -76,5 +76,14 @@ export const migrateSetting = (setting: any): Partial<LX.AppSetting> => {
       setting['player.isSavePlayTime'] = true
     }
   }
+  if (setting.version == '2.4') {
+    setting.version = '2.5'
+  }
+  if (setting.version == '2.5') {
+    setting.version = '2.6'
+  }
+  if (setting.version == '2.6') {
+    setting.version = '2.7'
+  }
   return setting
 }

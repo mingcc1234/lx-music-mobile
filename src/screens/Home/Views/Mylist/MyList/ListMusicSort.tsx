@@ -2,11 +2,11 @@ import { useRef, useImperativeHandle, forwardRef, useState } from 'react'
 import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
 import Text from '@/components/common/Text'
 import { InteractionManager, View } from 'react-native'
-import { createStyle } from '@/utils/tools'
+import { createStyle, toast } from '@/utils/tools'
 import { useI18n } from '@/lang'
 import CheckBox from '@/components/common/CheckBox'
 import { getListMusics, setFetchingListStatus, updateListMusicPosition } from '@/core/list'
-import { sortListMusicInfo } from './utils'
+import { getHotBoardRanks, sortListMusicInfo, sortListMusicInfoByHot, sortListMusicInfoBySingDifficulty } from './utils'
 
 const Title = ({ title }: {
   title: string
@@ -22,10 +22,11 @@ export interface FormType {
   reset: () => void
   getForm: () => ([FieldName | undefined, FieldType | undefined])
 }
-const fieldNames = ['name', 'singer', 'album', 'time', 'source'] as const
+const fieldNames = ['name', 'singer', 'album', 'time', 'source', 'hot', 'singing'] as const
 const fieldTypes = ['up', 'down', 'random'] as const
 type FieldName = typeof fieldNames[number]
 type FieldType = typeof fieldTypes[number]
+type RegularFieldName = Exclude<FieldName, 'hot' | 'singing'>
 const CheckBoxItem = <T extends FieldName | FieldType>({ id, isActive, disabled, change }: {
   id: T
   isActive: boolean
@@ -119,17 +120,34 @@ export default forwardRef<ListMusicSortType, {}>((props, ref) => {
     // console.log(type, name)
     if (!type || (!name && type != 'random')) return
     const id = selectedListInfo.current.id
+    alertRef.current?.setVisible(false)
+    if (type != 'random' && (name == 'hot' || name == 'singing')) {
+      const isDesc = type == 'down'
+      setFetchingListStatus(id, true)
+      try {
+        const list = name == 'hot'
+          ? sortListMusicInfoByHot([...(await getListMusics(id))], await getHotBoardRanks(), isDesc)
+          : await sortListMusicInfoBySingDifficulty([...(await getListMusics(id))], isDesc)
+        await updateListMusicPosition(id, 0, list.map(m => m.id))
+      } catch (err) {
+        console.log(err)
+        toast(global.i18n.t(name == 'hot' ? 'list_sort_modal_by_hot_failed' : 'list_sort_modal_by_singing_failed'))
+      } finally {
+        setFetchingListStatus(id, false)
+      }
+      return
+    }
     let list = [...(await getListMusics(id))]
     setFetchingListStatus(id, true)
     requestAnimationFrame(() => {
       void InteractionManager.runAfterInteractions(() => {
-        list = sortListMusicInfo(list, type, name!, global.i18n.locale)
+        list = type == 'random'
+          ? sortListMusicInfo(list, 'random', 'name', global.i18n.locale)
+          : sortListMusicInfo(list, type, name as RegularFieldName, global.i18n.locale)
         void updateListMusicPosition(id, 0, list.map(m => m.id))
         setFetchingListStatus(id, false)
       })
     })
-
-    alertRef.current?.setVisible(false)
   }
 
   return (

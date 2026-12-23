@@ -1,8 +1,10 @@
 package cn.toside.music.mobile.car;
 
+import android.app.ActivityManager;
 import android.app.NotificationManager;
 import android.bluetooth.BluetoothA2dp;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
@@ -13,6 +15,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
@@ -43,6 +46,8 @@ import com.facebook.react.bridge.ReactMethod;
 import com.facebook.react.bridge.WritableArray;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.modules.core.DeviceEventManagerModule;
+
+import cn.toside.music.mobile.MainActivity;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -89,11 +94,23 @@ public class CarModule extends ReactContextBaseJavaModule {
   private static final String EVENT_PHONE_MUSIC_STATE_CHANGED = "carPhoneMusicStateChanged";
   // 车机作为蓝牙音频接收端（A2DP Sink）时的连接与播放状态广播
   private static final int PROFILE_A2DP_SINK = 11;
+  private static final int PROFILE_AVRCP_CONTROLLER = 12;
+  private static final int PROFILE_HEADSET_CLIENT = 16;
+  // 车机侧可能作为 A2DP Sink / AVRCP Controller / HFP 客户端连接手机，均需计入蓝牙连接判定
+  private static final int[] CAR_BLUETOOTH_PROFILES = {
+    BluetoothProfile.A2DP,
+    PROFILE_A2DP_SINK,
+    PROFILE_AVRCP_CONTROLLER,
+    PROFILE_HEADSET_CLIENT,
+    BluetoothProfile.HEADSET,
+  };
   private static final String ACTION_A2DP_SINK_CONNECTION_STATE_CHANGED = "android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED";
   private static final String ACTION_A2DP_SINK_PLAYING_STATE_CHANGED = "android.bluetooth.a2dp-sink.profile.action.PLAYING_STATE_CHANGED";
   private static final int A2DP_SINK_STATE_PLAYING = 10;
   private static final long TTS_INIT_TIMEOUT = 5000;
   private static final long TTS_RETRY_INTERVAL = 10000;
+  // 打开车机蓝牙音乐应用后，稍等其接管音频通道再切回本应用界面
+  private static final long BLUETOOTH_APP_RETURN_DELAY = 2000;
 
   private static CarModule instance;
   private final ReactApplicationContext reactContext;
@@ -879,6 +896,150 @@ public class CarModule extends ReactContextBaseJavaModule {
     }
   }
 
+  /**
+   * 检测到手机播放音乐后，自动打开车机上的蓝牙音乐应用，
+   * 短暂停留让车机切换到蓝牙音频通道后再切回本应用界面。
+   * 返回被打开的蓝牙音乐应用包名，找不到可启动的应用时返回空字符串。
+   */
+  @ReactMethod
+  public void openBluetoothMusicApp(final Promise promise) {
+    mainHandler.post(new Runnable() {
+      @Override
+      public void run() {
+        try {
+          String pkg = resolveBluetoothMusicPackage();
+          if (pkg == null || !launchPackage(pkg)) {
+            promise.resolve("");
+            return;
+          }
+          mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+              bringAppToFront();
+            }
+          }, BLUETOOTH_APP_RETURN_DELAY);
+          promise.resolve(pkg);
+        } catch (Exception e) {
+          promise.resolve("");
+        }
+      }
+    });
+  }
+
+  /**
+   * 查找车机上用于播放手机蓝牙音乐的应用：优先使用蓝牙媒体会话/通知所属包名，
+   * 其次按包名与桌面应用名称中的蓝牙/音乐关键词匹配
+   */
+  private String resolveBluetoothMusicPackage() {
+    LinkedHashSet<String> bluetoothPackages = new LinkedHashSet<>();
+    try {
+      updatePhoneMusicController();
+    } catch (Exception ignored) {
+    }
+    MediaController controller = phoneMusicController;
+    if (controller != null) {
+      try {
+        String pkg = controller.getPackageName();
+        if (pkg != null && isBluetoothPackage(pkg)) bluetoothPackages.add(pkg);
+      } catch (Exception ignored) {
+      }
+    }
+    if (notificationMeta != null && isBluetoothPackage(notificationMeta.packageName)) {
+      bluetoothPackages.add(notificationMeta.packageName);
+    }
+    List<MediaController> sessions = getPhoneMusicSessions();
+    if (sessions != null) {
+      for (MediaController session : sessions) {
+        if (session == null) continue;
+        try {
+          String pkg = session.getPackageName();
+          if (pkg != null && isBluetoothPackage(pkg)) bluetoothPackages.add(pkg);
+        } catch (Exception ignored) {
+        }
+      }
+    }
+
+    PackageManager pm = reactContext.getPackageManager();
+    String ownPackage = reactContext.getPackageName();
+    String bestPackage = null;
+    int bestScore = 0;
+    try {
+      Intent launcherIntent = new Intent(Intent.ACTION_MAIN);
+      launcherIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+      List<ResolveInfo> activities = pm.queryIntentActivities(launcherIntent, 0);
+      if (activities != null) {
+        for (ResolveInfo info : activities) {
+          if (info == null || info.activityInfo == null) continue;
+          String pkg = info.activityInfo.packageName;
+          if (pkg == null || ownPackage.equals(pkg)) continue;
+          if (pm.getLaunchIntentForPackage(pkg) == null) continue;
+          String label = "";
+          try {
+            CharSequence text = info.loadLabel(pm);
+            label = text == null ? "" : text.toString().toLowerCase(Locale.US);
+          } catch (Exception ignored) {
+          }
+          boolean btPackage = isBluetoothPackage(pkg);
+          boolean labelHasBt = label.contains("蓝牙") || label.contains("bluetooth") || isBluetoothPackage(label);
+          boolean labelHasMusic = label.contains("音乐") || label.contains("music") ||
+            label.contains("播放") || label.contains("音频") || label.contains("audio");
+          if (labelHasBt && (label.contains("设置") || label.contains("settings")) && !labelHasMusic) continue;
+          int score = 0;
+          if (bluetoothPackages.contains(pkg)) score += 12;
+          if (labelHasBt && labelHasMusic) score += 8;
+          else if (labelHasBt) score += 3;
+          if (btPackage && labelHasMusic) score += 6;
+          else if (btPackage) score += 2;
+          if (score > bestScore) {
+            bestScore = score;
+            bestPackage = pkg;
+          }
+        }
+      }
+    } catch (Exception ignored) {
+    }
+    if (bestPackage != null) return bestPackage;
+    for (String pkg : bluetoothPackages) {
+      if (pm.getLaunchIntentForPackage(pkg) != null) return pkg;
+    }
+    return null;
+  }
+
+  private boolean launchPackage(String packageName) {
+    try {
+      PackageManager pm = reactContext.getPackageManager();
+      Intent intent = pm.getLaunchIntentForPackage(packageName);
+      if (intent == null) return false;
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+      reactContext.startActivity(intent);
+      return true;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private boolean bringAppToFront() {
+    try {
+      ActivityManager activityManager = (ActivityManager) reactContext.getSystemService(Context.ACTIVITY_SERVICE);
+      if (activityManager != null) {
+        List<ActivityManager.AppTask> tasks = activityManager.getAppTasks();
+        if (tasks != null && !tasks.isEmpty()) {
+          tasks.get(0).moveToFront();
+          return true;
+        }
+      }
+    } catch (Exception ignored) {
+    }
+    try {
+      Intent intent = new Intent(reactContext, MainActivity.class);
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+      reactContext.startActivity(intent);
+      return true;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
   public static void notifyPhoneMusicChanged() {
     final CarModule module = instance;
     if (module == null) return;
@@ -1174,9 +1335,7 @@ public class CarModule extends ReactContextBaseJavaModule {
 
   private WritableMap buildPhoneMusicState(boolean ownPlaying) {
     WritableMap state = Arguments.createMap();
-    boolean connected = isA2dpConnected();
     boolean listenerEnabled = isPhoneMusicListenerEnabled();
-    state.putBoolean("connected", connected);
     state.putBoolean("listenerEnabled", listenerEnabled);
 
     MediaController controller = phoneMusicController;
@@ -1191,6 +1350,20 @@ public class CarModule extends ReactContextBaseJavaModule {
     }
     boolean hasSession = controller != null;
     boolean sessionPlaying = isPlayingState(playbackState);
+    String sessionPackage = "";
+    if (controller != null) {
+      try {
+        sessionPackage = controller.getPackageName();
+      } catch (Exception ignored) {
+      }
+    }
+    PhoneMusicListenerService.MediaMeta meta = notificationMeta;
+    // 部分车机不作为标准 A2DP Sink 上报连接状态，但蓝牙媒体会话/通知存在时说明手机已通过蓝牙连接
+    boolean bluetoothMediaLinked = hasSession && isBluetoothPackage(sessionPackage);
+    bluetoothMediaLinked = bluetoothMediaLinked || (meta != null && isBluetoothPackage(meta.packageName));
+    boolean connected = isA2dpConnected() || a2dpSinkPlaying || bluetoothMediaLinked || hasSession || meta != null;
+    state.putBoolean("connected", connected);
+
     boolean phonePlaying;
     if (hasSession) {
       if (playbackState == null || playbackState.getState() == PlaybackState.STATE_NONE) {
@@ -1206,13 +1379,6 @@ public class CarModule extends ReactContextBaseJavaModule {
     String artist = "";
     String album = "";
     long duration = 0;
-    String sessionPackage = "";
-    if (controller != null) {
-      try {
-        sessionPackage = controller.getPackageName();
-      } catch (Exception ignored) {
-      }
-    }
     if (metadata != null) {
       try {
         title = safeString(metadata.getString(MediaMetadata.METADATA_KEY_TITLE));
@@ -1222,7 +1388,6 @@ public class CarModule extends ReactContextBaseJavaModule {
       } catch (Exception ignored) {
       }
     }
-    PhoneMusicListenerService.MediaMeta meta = notificationMeta;
     if (meta != null) {
       if (title.isEmpty()) title = safeString(meta.title);
       if (artist.isEmpty()) artist = safeString(meta.artist);
@@ -1255,6 +1420,17 @@ public class CarModule extends ReactContextBaseJavaModule {
     if (hasSession) source = "session";
     else if (phonePlaying) source = meta != null ? "notification" : "audio";
     state.putString("source", source);
+    // 诊断字段，供车机设置页排查手机蓝牙音乐检测问题
+    state.putBoolean("btEnabled", isBluetoothAdapterEnabled());
+    state.putString("btProfiles", describeConnectedBluetoothProfiles());
+    state.putBoolean("sinkPlaying", a2dpSinkPlaying);
+    state.putBoolean("hasSession", hasSession);
+    state.putBoolean("sessionPlaying", sessionPlaying);
+    state.putString("sessionPackage", sessionPackage == null ? "" : sessionPackage);
+    state.putBoolean("hasNotification", meta != null);
+    state.putString("notificationPackage", meta != null && meta.packageName != null ? meta.packageName : "");
+    state.putBoolean("musicActive", safeIsMusicActive());
+    state.putInt("activeMediaCount", countActiveMediaPlaybacks());
     return state;
   }
 
@@ -1276,7 +1452,7 @@ public class CarModule extends ReactContextBaseJavaModule {
     if (packageName == null) return false;
     String lower = packageName.toLowerCase(Locale.US);
     for (String part : lower.split("\\.")) {
-      if (part.equals("bt") || part.startsWith("bt") || part.contains("bluetooth") ||
+      if (part.equals("bt") || part.startsWith("bt") || part.endsWith("bt") || part.contains("bluetooth") ||
         part.contains("avrcp") || part.contains("a2dp")) {
         return true;
       }
@@ -1931,20 +2107,110 @@ public class CarModule extends ReactContextBaseJavaModule {
   }
 
   private boolean isA2dpConnected() {
+    BluetoothManager bluetoothManager = null;
+    BluetoothAdapter adapter = null;
     try {
-      BluetoothManager bluetoothManager = (BluetoothManager) reactContext.getSystemService(Context.BLUETOOTH_SERVICE);
-      if (bluetoothManager != null) {
-        BluetoothAdapter adapter = bluetoothManager.getAdapter();
-        if (adapter != null && adapter.isEnabled()) {
-          if (adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED) return true;
-          // 车机通常作为 A2DP Sink 接收手机音频，需要同时检查 Sink 连接状态
-          if (adapter.getProfileConnectionState(PROFILE_A2DP_SINK) == BluetoothProfile.STATE_CONNECTED) return true;
+      bluetoothManager = (BluetoothManager) reactContext.getSystemService(Context.BLUETOOTH_SERVICE);
+      if (bluetoothManager != null) adapter = bluetoothManager.getAdapter();
+    } catch (Exception ignored) {
+    }
+    boolean adapterEnabled = false;
+    try {
+      adapterEnabled = adapter != null && adapter.isEnabled();
+    } catch (Exception ignored) {
+    }
+    if (adapterEnabled) {
+      // 逐个 Profile 独立捕获异常，避免某个隐藏 Profile 不支持时中断后续判定
+      for (int profile : CAR_BLUETOOTH_PROFILES) {
+        try {
+          if (adapter.getProfileConnectionState(profile) == BluetoothProfile.STATE_CONNECTED) return true;
+        } catch (Exception ignored) {
         }
       }
-    } catch (Exception e) {
-      // Android 12+ 未授予蓝牙权限或设备蓝牙异常时，退化为使用广播记录的连接状态
+      // 部分车机的蓝牙协议栈不响应隐藏 Profile 编号，退化为遍历各 Profile 的已连接设备
+      if (bluetoothManager != null) {
+        for (int profile : CAR_BLUETOOTH_PROFILES) {
+          try {
+            List<BluetoothDevice> devices = bluetoothManager.getConnectedDevices(profile);
+            if (devices != null && !devices.isEmpty()) return true;
+          } catch (Exception ignored) {
+          }
+        }
+      }
     }
     return a2dpConnectedFromBroadcast || a2dpSinkPlaying;
+  }
+
+  private boolean isBluetoothAdapterEnabled() {
+    try {
+      BluetoothManager bluetoothManager = (BluetoothManager) reactContext.getSystemService(Context.BLUETOOTH_SERVICE);
+      if (bluetoothManager == null) return false;
+      BluetoothAdapter adapter = bluetoothManager.getAdapter();
+      return adapter != null && adapter.isEnabled();
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private String describeConnectedBluetoothProfiles() {
+    StringBuilder result = new StringBuilder();
+    String[] profileNames = { "A2DP", "A2DP_SINK", "AVRCP_CTRL", "HEADSET_CLIENT", "HEADSET" };
+    try {
+      BluetoothManager bluetoothManager = (BluetoothManager) reactContext.getSystemService(Context.BLUETOOTH_SERVICE);
+      if (bluetoothManager == null) return "";
+      BluetoothAdapter adapter = bluetoothManager.getAdapter();
+      if (adapter == null || !adapter.isEnabled()) return "";
+      for (int i = 0; i < CAR_BLUETOOTH_PROFILES.length && i < profileNames.length; i++) {
+        int profile = CAR_BLUETOOTH_PROFILES[i];
+        boolean connected = false;
+        try {
+          connected = adapter.getProfileConnectionState(profile) == BluetoothProfile.STATE_CONNECTED;
+        } catch (Exception ignored) {
+        }
+        if (!connected) {
+          try {
+            List<BluetoothDevice> devices = bluetoothManager.getConnectedDevices(profile);
+            connected = devices != null && !devices.isEmpty();
+          } catch (Exception ignored) {
+          }
+        }
+        if (connected) {
+          if (result.length() > 0) result.append(',');
+          result.append(profileNames[i]);
+        }
+      }
+    } catch (Exception ignored) {
+    }
+    return result.toString();
+  }
+
+  private boolean safeIsMusicActive() {
+    try {
+      AudioManager audioManager = (AudioManager) reactContext.getSystemService(Context.AUDIO_SERVICE);
+      return audioManager != null && audioManager.isMusicActive();
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private int countActiveMediaPlaybacks() {
+    try {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return 0;
+      AudioManager audioManager = (AudioManager) reactContext.getSystemService(Context.AUDIO_SERVICE);
+      if (audioManager == null) return 0;
+      List<AudioPlaybackConfiguration> configs = audioManager.getActivePlaybackConfigurations();
+      if (configs == null) return 0;
+      int activeMediaCount = 0;
+      for (AudioPlaybackConfiguration config : configs) {
+        if (config == null) continue;
+        AudioAttributes attrs = config.getAudioAttributes();
+        if (attrs == null || attrs.getUsage() != AudioAttributes.USAGE_MEDIA) continue;
+        activeMediaCount++;
+      }
+      return activeMediaCount;
+    } catch (Exception e) {
+      return 0;
+    }
   }
 
   /**
@@ -1958,19 +2224,16 @@ public class CarModule extends ReactContextBaseJavaModule {
     AudioManager audioManager = (AudioManager) reactContext.getSystemService(Context.AUDIO_SERVICE);
     if (audioManager == null) return false;
     try {
+      boolean musicActive = audioManager.isMusicActive();
       // 手机未在播放时，暂停中的播放器配置可能仍留在活跃列表中，避免误判导致车机音乐不必要地暂停
-      if (!ownPlaying && !audioManager.isMusicActive()) return false;
+      if (!ownPlaying && !musicActive) return false;
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        List<AudioPlaybackConfiguration> configs = audioManager.getActivePlaybackConfigurations();
-        int activeMediaCount = 0;
-        for (AudioPlaybackConfiguration config : configs) {
-          AudioAttributes attrs = config.getAudioAttributes();
-          if (attrs == null || attrs.getUsage() != AudioAttributes.USAGE_MEDIA) continue;
-          activeMediaCount++;
-        }
-        return ownPlaying ? activeMediaCount > 1 : activeMediaCount > 0;
+        int activeMediaCount = countActiveMediaPlaybacks();
+        if (ownPlaying) return activeMediaCount > 1;
+        // 部分车机蓝牙音频不进入活跃播放器列表，但 isMusicActive() 为真，仍视为有外部媒体在播放
+        return activeMediaCount > 0 || musicActive;
       }
-      return !ownPlaying && audioManager.isMusicActive();
+      return !ownPlaying && musicActive;
     } catch (Exception e) {
       return false;
     }

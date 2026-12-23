@@ -9,6 +9,7 @@ import { updateSetting } from '@/core/common'
 import { getLocalIpAddress } from '@/utils/nativeModules/car'
 import { getWIFIIPV4Address } from '@/utils/nativeModules/utils'
 import Text from '@/components/common/Text'
+import QrCode from '@/components/common/QrCode'
 import CheckBoxItem from '../../components/CheckBoxItem'
 
 const REMOTE_CONTROL_PORT = 8765
@@ -46,9 +47,20 @@ export default memo(() => {
       {
         remoteControl
           ? (
-              <Text size={13} color={theme['c-font-label']} style={styles.tip}>
-                {t('setting_car_remote_control_desc', { address: address || '...' })}
-              </Text>
+              <>
+                <Text size={13} color={theme['c-font-label']} style={styles.tip}>
+                  {t('setting_car_remote_control_desc', { address: address || '...' })}
+                </Text>
+                {
+                  address
+                    ? (
+                        <View style={styles.qrWrap}>
+                          <QrCode value={address} size={160} quietZone={2} />
+                        </View>
+                      )
+                    : null
+                }
+              </>
             )
           : null
       }
@@ -63,5 +75,10 @@ const styles = createStyle({
   tip: {
     marginTop: 4,
     paddingLeft: 25,
+  },
+  qrWrap: {
+    marginTop: 8,
+    paddingLeft: 25,
+    alignItems: 'flex-start',
   },
 })

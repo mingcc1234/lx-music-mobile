@@ -10,6 +10,7 @@ import initCommonState from './common'
 import { initDeeplink } from './deeplink'
 import { setApiSource } from '@/core/apiSource'
 import initCar from './car'
+import initTv from './tv'
 import initCarSources from './carSources'
 import commonActions from '@/store/common/action'
 import settingState from '@/store/setting/state'
@@ -68,6 +69,9 @@ export default async() => {
 
   await initCar()
   bootLog('Car inited.')
+
+  initTv()
+  bootLog('Tv inited.')
 
   void startBuiltinSourceSelfCheck()
 

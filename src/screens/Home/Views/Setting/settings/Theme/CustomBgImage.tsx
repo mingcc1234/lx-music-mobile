@@ -370,8 +370,9 @@ const styles = createStyle({
     gap: 15,
   },
   preview: {
-    width: '100%',
-    aspectRatio: 16 / 9,
+    width: 240,
+    height: 135,
+    alignSelf: 'center',
     marginTop: 8,
     borderRadius: 4,
     borderWidth: BorderWidths.normal,

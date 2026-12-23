@@ -1,5 +1,5 @@
 const defaultSetting: LX.AppSetting = {
-  version: '2.4',
+  version: '2.7',
   'common.isAutoTheme': false,
   'common.langId': null,
   'common.apiSource': '',
@@ -21,6 +21,9 @@ const defaultSetting: LX.AppSetting = {
   'player.playQuality': '128k',
   'player.isSavePlayTime': false,
   'player.volumeFade': true,
+  'player.bassBoost': false,
+  'player.surroundSound': false,
+  'player.vocalClarity': false,
   'player.voiceAnnounce': false,
   'player.offlineMode': false,
   'player.autoSourceSwitch': true,
@@ -100,6 +103,12 @@ const defaultSetting: LX.AppSetting = {
   'car.builtinSources': 'changqing,doubao,feichangdao,fish,flower,grass,helloworld,huanyin,huibq,hyw,jiexiang,juhe,qdy,qingliang,suyin,xinghai,xinglan,yuningxi',
   'car.shareApk': false,
   'car.receiveApk': false,
+
+  'tv.mode': 'auto',
+  'tv.ktvMode': false,
+  'tv.qrOrder': true,
+  'tv.ktvOneSong': false,
+  'tv.ktvShowTime': true,
 }
 
 

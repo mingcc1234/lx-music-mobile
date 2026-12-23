@@ -9,11 +9,28 @@ import { useAssertApiSupport } from '@/store/common/hook'
 import { scaleSizeH } from '@/utils/pixelRatio'
 import Text from '@/components/common/Text'
 import Badge from '@/components/common/Badge'
+import { useI18n } from '@/lang'
+import { type MusicSingingMetrics } from '../MyList/metrics'
 
 export const ITEM_HEIGHT = scaleSizeH(LIST_ITEM_HEIGHT)
 
+const singingLevelKeys = [
+  'list_singing_level_1',
+  'list_singing_level_2',
+  'list_singing_level_3',
+  'list_singing_level_4',
+  'list_singing_level_5',
+] as const
 
-export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPress, selectedList, rowInfo, isShowAlbumName, isShowInterval }: {
+const getSingingLevelIndex = (score: number) => {
+  if (score <= 0.3) return 0
+  if (score <= 0.45) return 1
+  if (score <= 0.6) return 2
+  if (score <= 0.8) return 3
+  return 4
+}
+
+export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPress, selectedList, rowInfo, isShowAlbumName, isShowInterval, metrics }: {
   item: LX.Music.MusicInfo
   index: number
   activeIndex: number
@@ -24,7 +41,9 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
   rowInfo: RowInfo
   isShowAlbumName: boolean
   isShowInterval: boolean
+  metrics?: MusicSingingMetrics
 }) => {
+  const t = useI18n()
   const theme = useTheme()
 
   const isSelected = selectedList.includes(item)
@@ -42,6 +61,10 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
   const active = activeIndex == index
 
   const singer = `${item.singer}${isShowAlbumName && item.meta.albumName ? ` · ${item.meta.albumName}` : ''}`
+  const hotLabel = metrics?.hotRank != null ? t('list_hot_rank', { rank: metrics.hotRank }) : null
+  const difficultyLabel = metrics?.difficultyScore != null
+    ? t('list_singing_level_label', { level: t(singingLevelKeys[getSingingLevelIndex(metrics.difficultyScore)]) })
+    : null
 
   return (
     <View style={{ ...styles.listItem, width: rowInfo.rowWidth, height: ITEM_HEIGHT, backgroundColor: isSelected ? theme['c-primary-background-hover'] : 'rgba(0,0,0,0)', opacity: isSupported ? 1 : 0.5 }}>
@@ -57,6 +80,8 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
           {/* </View> */}
           <View style={styles.listItemSingle}>
             <Badge>{item.source.toUpperCase()}</Badge>
+            {hotLabel ? <Badge type="secondary">{hotLabel}</Badge> : null}
+            {difficultyLabel ? <Badge type="tertiary">{difficultyLabel}</Badge> : null}
             <Text style={styles.listItemSingleText} size={11} color={active ? theme['c-primary-alpha-200'] : theme['c-500']} numberOfLines={1}>
               {singer}
             </Text>
@@ -82,7 +107,9 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
     prevProps.isShowInterval === nextProps.isShowInterval &&
     prevProps.activeIndex != nextProps.index &&
     nextProps.activeIndex != nextProps.index &&
-    nextProps.selectedList.includes(nextProps.item) == prevProps.selectedList.includes(nextProps.item)
+    nextProps.selectedList.includes(nextProps.item) == prevProps.selectedList.includes(nextProps.item) &&
+    prevProps.metrics?.hotRank === nextProps.metrics?.hotRank &&
+    prevProps.metrics?.difficultyScore === nextProps.metrics?.difficultyScore
   )
 })
 

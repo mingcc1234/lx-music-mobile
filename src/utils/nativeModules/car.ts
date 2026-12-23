@@ -28,6 +28,17 @@ export interface BluetoothMusicState {
   listenerEnabled: boolean
   source: string
   packageName: string
+  // 以下为排查检测问题用的诊断字段
+  btEnabled: boolean
+  btProfiles: string
+  sinkPlaying: boolean
+  hasSession: boolean
+  sessionPlaying: boolean
+  sessionPackage: string
+  hasNotification: boolean
+  notificationPackage: string
+  musicActive: boolean
+  activeMediaCount: number
 }
 
 export type PhoneMusicCommand = 'play' | 'pause' | 'toggle' | 'next' | 'prev'
@@ -51,6 +62,7 @@ interface CarNativeModule {
   sendPhoneMusicCommand: (command: PhoneMusicCommand) => Promise<boolean>
   isPhoneMusicAccessEnabled: () => Promise<boolean>
   openPhoneMusicAccessSettings: () => Promise<boolean>
+  openBluetoothMusicApp: () => Promise<string>
   startApkShare: () => Promise<number>
   stopApkShare: () => Promise<boolean>
   discoverApkShareServers: () => Promise<ApkShareServer[]>
@@ -101,6 +113,16 @@ const createEmptyBluetoothMusicState = (): BluetoothMusicState => ({
   listenerEnabled: false,
   source: '',
   packageName: '',
+  btEnabled: false,
+  btProfiles: '',
+  sinkPlaying: false,
+  hasSession: false,
+  sessionPlaying: false,
+  sessionPackage: '',
+  hasNotification: false,
+  notificationPackage: '',
+  musicActive: false,
+  activeMediaCount: 0,
 })
 
 const parseBluetoothMusicState = (state: Partial<BluetoothMusicState> | null | undefined): BluetoothMusicState => {
@@ -116,6 +138,16 @@ const parseBluetoothMusicState = (state: Partial<BluetoothMusicState> | null | u
     listenerEnabled: !!state?.listenerEnabled,
     source: typeof state?.source == 'string' ? state.source : '',
     packageName: typeof state?.packageName == 'string' ? state.packageName : '',
+    btEnabled: !!state?.btEnabled,
+    btProfiles: typeof state?.btProfiles == 'string' ? state.btProfiles : '',
+    sinkPlaying: !!state?.sinkPlaying,
+    hasSession: !!state?.hasSession,
+    sessionPlaying: !!state?.sessionPlaying,
+    sessionPackage: typeof state?.sessionPackage == 'string' ? state.sessionPackage : '',
+    hasNotification: !!state?.hasNotification,
+    notificationPackage: typeof state?.notificationPackage == 'string' ? state.notificationPackage : '',
+    musicActive: !!state?.musicActive,
+    activeMediaCount: typeof state?.activeMediaCount == 'number' ? state.activeMediaCount : 0,
   }
 }
 
@@ -153,6 +185,16 @@ export const openPhoneMusicAccessSettings = async(): Promise<boolean> => {
     return !!(await CarModule.openPhoneMusicAccessSettings())
   } catch {
     return false
+  }
+}
+
+export const openBluetoothMusicApp = async(): Promise<string> => {
+  if (typeof CarModule?.openBluetoothMusicApp != 'function') return ''
+  try {
+    const pkg = await CarModule.openBluetoothMusicApp()
+    return typeof pkg == 'string' ? pkg : ''
+  } catch {
+    return ''
   }
 }
 

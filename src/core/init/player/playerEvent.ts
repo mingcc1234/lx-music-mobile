@@ -1,12 +1,17 @@
 import { playNext, setMusicUrl } from '@/core/player/player'
 import { setStatusText } from '@/core/player/playStatus'
-import { getPosition, isEmpty, setStop } from '@/plugins/player'
+import { getDuration, getPosition, isEmpty, setStop } from '@/plugins/player'
 import { isActive } from '@/utils/tools'
 import BackgroundTimer from 'react-native-background-timer'
 import playerState from '@/store/player/state'
 import { setNowPlayTime } from '@/core/player/progress'
 import { isCarModeActive } from '@/core/car'
-import { switchSourceForPlayError } from '@/core/carSourceSwitch'
+import {
+  isShortPreviewMusic,
+  resetPreviewSwitchTracking,
+  switchSourceForPlayError,
+  switchSourceForShortPreview,
+} from '@/core/carSourceSwitch'
 
 
 export default () => {
@@ -96,10 +101,26 @@ export default () => {
   //   setStatusText('')
   // }
 
+  const checkShortPreviewOnPlaying = async() => {
+    const musicInfo = playerState.playMusicInfo.musicInfo
+    if (!musicInfo || !playerState.isPlay) return
+    if ('progress' in musicInfo || musicInfo.source == 'local') return
+    let duration = 0
+    try {
+      duration = await getDuration()
+    } catch {
+      return
+    }
+    if (playerState.playMusicInfo.musicInfo !== musicInfo || !playerState.isPlay) return
+    if (!isShortPreviewMusic(musicInfo, duration)) return
+    void switchSourceForShortPreview(musicInfo)
+  }
+
   const handlePlaying = () => {
     setStatusText('')
     hasRefreshedUrlOnTimeout = false
     clearLoadingTimeout()
+    void checkShortPreviewOnPlaying()
   }
 
   const handleEmpied = () => {
@@ -155,6 +176,7 @@ export default () => {
   }
 
   const handleSetPlayInfo = () => {
+    resetPreviewSwitchTracking()
     retryNum = 0
     timeoutSwitchNum = 0
     hasRefreshedUrlOnTimeout = false

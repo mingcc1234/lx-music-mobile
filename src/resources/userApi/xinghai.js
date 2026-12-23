@@ -528,16 +528,6 @@ async function fetchMusicUrl(source, musicInfo, quality) {
 
 // -------------------- 更新检查 --------------------
 async function checkUpdate() {
-    // 连不上更新服务时给用户一个明确提示，避免静默失败让人误以为已是最新。
-    const manualUpdateUrl = 'https://' + URL_CONFIG.domains.primary + URL_CONFIG.paths.update;
-    const alertManual = () => {
-        try {
-            send(EVENT_NAMES.updateAlert, {
-                log: '无法连接到服务器，请手动查看更新',
-                updateUrl: manualUpdateUrl
-            });
-        } catch (_) {}
-    };
     try {
         const resp = await httpFetch(
             buildUrl('primary', 'version') + '?ver=' + encodeURIComponent(SCRIPT_VERSION),
@@ -548,13 +538,9 @@ async function checkUpdate() {
                 log: resp.body.changelog || resp.body.message || `发现新版本 ${resp.body.version || ''}`,
                 updateUrl: resp.body.update_url
             });
-        } else if (resp.statusCode !== 200) {
-            // 服务返回异常状态（5xx 等），同样视为更新服务不可用
-            alertManual();
         }
     } catch (e) {
-        // 网络层连不上（DNS / 超时 / 拿不到令牌）时提示手动查看更新
-        alertManual();
+        // 连不上更新服务时静默忽略，不弹窗打扰用户
     }
 }
 

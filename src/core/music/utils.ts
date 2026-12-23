@@ -13,6 +13,8 @@ import { isCarModeActive } from '@/core/car'
 import {
   beginMusicUrlRequest,
   endMusicUrlRequest,
+  isAllSourceMatchEnabled,
+  matchMusicWithAllSources,
   recordActiveBuiltinSourceFailure,
   recordActiveBuiltinSourceSuccess,
   rememberToggledMusicInfo,
@@ -253,6 +255,23 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
   isFromCache: boolean
 }> => {
   await waitForSourceProbeIdle()
+  if (isAllSourceMatchEnabled()) {
+    let candidate: LX.Music.MusicInfoOnline | null = null
+    // eslint-disable-next-line no-cond-assign
+    while (candidate = (musicInfos.shift()!)) {
+      if (retryedSource.includes(candidate.source)) continue
+      retryedSource.push(candidate.source)
+      if (!Object.keys(candidate.meta._qualitys ?? {}).length) continue
+      console.log('try toggle to: ', candidate.source, candidate.name, candidate.singer, candidate.interval)
+      onToggleSource(candidate)
+      const { best } = await matchMusicWithAllSources({ musicInfo: candidate, quality })
+      if (best?.url) {
+        const itemQuality = quality ?? getPlayQuality(settingState.setting['player.playQuality'], candidate)
+        return { url: best.url, musicInfo: candidate, quality: best.quality ?? itemQuality, isFromCache: false }
+      }
+    }
+    throw new Error(global.i18n.t('toggle_source_failed'))
+  }
   if (!await global.lx.apiInitPromise[0]) throw new Error('source init failed')
 
   let musicInfo: LX.Music.MusicInfoOnline | null = null
@@ -309,11 +328,37 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   isFromCache: boolean
 }> => {
   // console.log(musicInfo.source)
+  const requestedQuality = quality ?? settingState.setting['player.playQuality']
   const targetQuality = quality ?? getPlayQuality(settingState.setting['player.playQuality'], musicInfo)
   beginMusicUrlRequest()
+  const useAllSourceMatch = isAllSourceMatchEnabled()
   try {
     const startedAt = Date.now()
     await waitForSourceProbeIdle()
+    if (useAllSourceMatch) {
+      // 不用当前选择的音源，直接并发匹配全部可用音源，取匹配度高且快的（音质由各音源各自按支持情况解析）
+      const { best } = await matchMusicWithAllSources({ musicInfo, quality: requestedQuality })
+      if (best?.url) {
+        return { musicInfo, url: best.url, quality: best.quality ?? requestedQuality, isFromCache: false }
+      }
+      if (!allowToggleSource) throw new Error(global.i18n.t('toggle_source_failed'))
+      onToggleSource()
+      // 同平台全部音源失败后再跨平台匹配，同样并发匹配全部可用音源
+      const otherSource = await getOtherSource(musicInfo)
+      if (otherSource.length) {
+        const candidates = isCarModeActive() ? otherSource.slice(0, 2) : [...otherSource]
+        const result = await getOnlineOtherSourceMusicUrl({
+          musicInfos: candidates,
+          onToggleSource,
+          quality,
+          isRefresh,
+          retryedSource: [musicInfo.source],
+        })
+        void rememberToggledMusicInfo(musicInfo, result.musicInfo)
+        return result
+      }
+      throw new Error(global.i18n.t('toggle_source_failed'))
+    }
     const ready = await global.lx.apiInitPromise[0]
     if (!ready) throw new Error('source init failed')
     const { url, type } = await musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), targetQuality).promise as { url: string, type: LX.Quality }
@@ -322,12 +367,18 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
     return { musicInfo, url, quality: type, isFromCache: false }
   } catch (err: any) {
     console.log(err)
+    if (useAllSourceMatch) throw err
     if (!allowToggleSource || err.message == requestMsg.tooManyRequests) throw err
     // 当前使用的内置音源获取歌曲失败时，记录原因并自动停用
     await recordActiveBuiltinSourceFailure(settingState.setting['common.apiSource'], err).catch(() => {})
     onToggleSource()
     // L1：先尝试同平台切换到其它已启用的内置音源（无需跨平台搜索匹配）
-    const samePlatformSource = await trySamePlatformSourceSwitch({ musicInfo, quality, isRefresh }).catch(() => null)
+    const samePlatformSource = await trySamePlatformSourceSwitch({
+      musicInfo,
+      quality,
+      isRefresh,
+      excludeApiIds: [settingState.setting['common.apiSource']],
+    }).catch(() => null)
     if (samePlatformSource) return samePlatformSource
     // L2：失败后再走原有跨平台搜索匹配换源
     const otherSource = await getOtherSource(musicInfo)

@@ -4,6 +4,7 @@ import {
   onApkReceived,
   onPhoneMusicStateChanged,
   onRemoteCommand,
+  openBluetoothMusicApp as nativeOpenBluetoothMusicApp,
   openHotspotSettings,
   setAutoStart,
   setHotspotEnabled,
@@ -50,6 +51,8 @@ let resumeAfterPhoneMusicStops = false
 // 上一次检测时本播放器是否正在播放
 let wasOwnPlaying = false
 let phoneMusicAccessTipShown = false
+// 单次手机播放期间只自动打开一次车机蓝牙音乐应用
+let bluetoothAppOpenedForPhoneMusic = false
 
 const stopBluetoothMusicCheck = () => {
   if (bluetoothMusicCheckTimer != null) {
@@ -60,6 +63,7 @@ const stopBluetoothMusicCheck = () => {
   pausedByPhoneMusic = false
   resumeAfterPhoneMusicStops = false
   wasOwnPlaying = false
+  bluetoothAppOpenedForPhoneMusic = false
   resetPhoneMusicState()
 }
 
@@ -104,13 +108,27 @@ const checkBluetoothMusicState = async(isConnectCheck = false) => {
   try {
     const state = await getBluetoothMusicState(playerState.isPlay)
     if (!bluetoothConnected || !isCarModeActive()) return
-    if (!state.connected) return
+    if (!state.connected) {
+      updatePhoneMusicFromNative(state)
+      await applyBluetoothMusicState(false, isConnectCheck)
+      bluetoothAppOpenedForPhoneMusic = false
+      wasOwnPlaying = playerState.isPlay
+      return
+    }
     updatePhoneMusicFromNative(state)
     if (state.phonePlaying && !state.listenerEnabled && !phoneMusicAccessTipShown) {
       phoneMusicAccessTipShown = true
       toast(global.i18n.t('car_phone_music_access_denied'), 'long')
     }
     await applyBluetoothMusicState(state.phonePlaying, isConnectCheck)
+    if (state.phonePlaying) {
+      if (!bluetoothAppOpenedForPhoneMusic && AppState.currentState == 'active') {
+        bluetoothAppOpenedForPhoneMusic = true
+        void nativeOpenBluetoothMusicApp()
+      }
+    } else {
+      bluetoothAppOpenedForPhoneMusic = false
+    }
     wasOwnPlaying = playerState.isPlay
   } catch {} finally {
     resetBusy()

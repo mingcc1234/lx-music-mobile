@@ -1,7 +1,7 @@
 import { useRef, useImperativeHandle, forwardRef, useState, useEffect } from 'react'
 import SearchTipList, { type SearchTipListProps as _SearchTipListProps, type SearchTipListType } from '@/components/SearchTipList'
 import { debounce } from '@/utils'
-import { searchListMusic } from './listAction'
+import { isDuetMusic, searchListMusic } from './listAction'
 import Button from '@/components/common/Button'
 import { createStyle } from '@/utils/tools'
 import Text from '@/components/common/Text'
@@ -13,6 +13,7 @@ import listState from '@/store/list/state'
 
 type SearchTipListProps = _SearchTipListProps<LX.Music.MusicInfo>
 interface ListMusicSearchProps {
+  isDuetFilter: boolean
   onScrollToInfo: (info: LX.Music.MusicInfo) => void
 }
 export const ITEM_HEIGHT = scaleSizeH(46)
@@ -28,12 +29,16 @@ export const debounceSearchList = debounce((text: string, list: LX.List.ListMusi
 }, 200)
 
 
-export default forwardRef<ListMusicSearchType, ListMusicSearchProps>(({ onScrollToInfo }, ref) => {
+export default forwardRef<ListMusicSearchType, ListMusicSearchProps>(({ isDuetFilter, onScrollToInfo }, ref) => {
   const searchTipListRef = useRef<SearchTipListType<LX.Music.MusicInfo>>(null)
   const [visible, setVisible] = useState(false)
   const currentListIdRef = useRef('')
   const currentKeywordRef = useRef('')
+  const isDuetFilterRef = useRef(isDuetFilter)
+  isDuetFilterRef.current = isDuetFilter
   const theme = useTheme()
+
+  const filterList = (list: LX.List.ListMusics) => isDuetFilterRef.current ? list.filter(isDuetMusic) : list
 
   const handleShowList = (keyword: string, height: number) => {
     searchTipListRef.current?.setHeight(height)
@@ -41,7 +46,7 @@ export default forwardRef<ListMusicSearchType, ListMusicSearchProps>(({ onScroll
     const id = currentListIdRef.current = listState.activeListId
     if (keyword) {
       void getListMusics(id).then(list => {
-        debounceSearchList(keyword, list, (list) => {
+        debounceSearchList(keyword, filterList(list), (list) => {
           if (currentListIdRef.current != id) return
           searchTipListRef.current?.setList(list)
         })
@@ -73,7 +78,7 @@ export default forwardRef<ListMusicSearchType, ListMusicSearchProps>(({ onScroll
       currentListIdRef.current = id
       if (!currentKeywordRef.current) return
       void getListMusics(listState.activeListId).then(list => {
-        debounceSearchList(currentKeywordRef.current, list, (list) => {
+        debounceSearchList(currentKeywordRef.current, filterList(list), (list) => {
           if (currentListIdRef.current != id) return
           searchTipListRef.current?.setList(list)
         })

@@ -1,6 +1,6 @@
 import { playList } from '@/core/player/player'
 import { useMemo, useRef, useState, useEffect, forwardRef, useImperativeHandle } from 'react'
-import { FlatList, type NativeScrollEvent, type NativeSyntheticEvent, type FlatListProps } from 'react-native'
+import { FlatList, View, type NativeScrollEvent, type NativeSyntheticEvent, type FlatListProps } from 'react-native'
 
 import listState from '@/store/list/state'
 import playerState from '@/store/player/state'
@@ -14,10 +14,16 @@ import type { Position } from './ListMenu'
 import type { SelectMode } from './MultipleModeBar'
 import { useActiveListId } from '@/store/list/hook'
 import { useSettingValue } from '@/store/setting/hook'
+import Text from '@/components/common/Text'
+import { useTheme } from '@/store/theme/hook'
+import { useI18n } from '@/lang'
+import { isDuetMusic } from './listAction'
+import { getMusicSingingMetrics } from '../MyList/metrics'
 
 type FlatListType = FlatListProps<LX.Music.MusicInfo>
 
 export interface ListProps {
+  isDuetFilter: boolean
   onShowMenu: (musicInfo: LX.Music.MusicInfo, index: number, position: Position) => void
   onMuiltSelectMode: () => void
   onSelectAll: (isAll: boolean) => void
@@ -44,10 +50,12 @@ const usePlayIndex = () => {
 }
 
 
-const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, onSelectAll }, ref) => {
-  // const t = useI18n()
+const List = forwardRef<ListType, ListProps>(({ isDuetFilter, onShowMenu, onMuiltSelectMode, onSelectAll }, ref) => {
+  const t = useI18n()
+  const theme = useTheme()
   const flatListRef = useRef<FlatList>(null)
   const [currentList, setList] = useState<LX.List.ListMusics>([])
+  const displayList = useMemo(() => isDuetFilter ? currentList.filter(isDuetMusic) : currentList, [currentList, isDuetFilter])
   const listFirstScrollRef = useRef(false)
   const isMultiSelectModeRef = useRef(false)
   const selectModeRef = useRef<SelectMode>('single')
@@ -75,7 +83,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
     selectAll(isAll) {
       let list: LX.List.ListMusics
       if (isAll) {
-        list = [...currentList]
+        list = [...displayList]
       } else {
         list = []
       }
@@ -86,11 +94,9 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
       return selectedListRef.current
     },
     scrollToInfo(info) {
-      void getListMusics(listState.activeListId).then((list) => {
-        const index = list.findIndex(m => m.id == info.id)
-        if (index < 0) return
-        flatListRef.current?.scrollToIndex({ index: Math.floor(index / (rowInfo.current.rowNum ?? 1)), viewPosition: 0.3, animated: true })
-      })
+      const index = displayList.findIndex(m => m.id == info.id)
+      if (index < 0) return
+      flatListRef.current?.scrollToIndex({ index: Math.floor(index / (rowInfo.current.rowNum ?? 1)), viewPosition: 0.3, animated: true })
     },
     scrollToTop() {
       flatListRef.current?.scrollToOffset({
@@ -178,13 +184,21 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   }, [])
 
   const activeIndex = usePlayIndex()
+  const playMusicInfo = usePlayMusicInfo()
+  const activeDisplayIndex = useMemo(() => {
+    if (activeIndex < 0) return -1
+    if (!isDuetFilter) return activeIndex
+    if (playMusicInfo.listId != listState.activeListId) return -1
+    const id = playMusicInfo.musicInfo?.id
+    return id ? displayList.findIndex(m => m.id == id) : -1
+  }, [activeIndex, displayList, isDuetFilter, playMusicInfo])
   const handlePlay = (index: number) => {
     void playList(listState.activeListId, index)
   }
 
   const handleUpdateSelectedList = (newList: LX.List.ListMusics) => {
-    if (selectedListRef.current.length && newList.length == currentList.length) onSelectAll(true)
-    else if (selectedListRef.current.length == currentList.length) onSelectAll(false)
+    if (selectedListRef.current.length && newList.length == displayList.length) onSelectAll(true)
+    else if (selectedListRef.current.length == displayList.length) onSelectAll(false)
     selectedListRef.current = newList
     setSelectedList(newList)
   }
@@ -206,9 +220,9 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
         if (prevIndex == currentIndex) {
           newList = []
         } else if (currentIndex > prevIndex) {
-          newList = currentList.slice(prevIndex, currentIndex + 1)
+          newList = displayList.slice(prevIndex, currentIndex + 1)
         } else {
-          newList = currentList.slice(currentIndex, prevIndex + 1)
+          newList = displayList.slice(currentIndex, prevIndex + 1)
           newList.reverse()
         }
       } else {
@@ -228,7 +242,8 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
       if (isMultiSelectModeRef.current) {
         handleSelect(item, index)
       } else {
-        handlePlay(index)
+        const playIndex = currentList.indexOf(item)
+        if (playIndex > -1) handlePlay(playIndex)
       }
     })
   }
@@ -249,18 +264,23 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   }
 
 
+  const handleShowMenu = (item: LX.Music.MusicInfo, index: number, position: Position) => {
+    const realIndex = currentList.indexOf(item)
+    onShowMenu(item, realIndex > -1 ? realIndex : index, position)
+  }
   const renderItem: FlatListType['renderItem'] = ({ item, index }) => (
     <ListItem
       item={item}
       index={index}
-      activeIndex={activeIndex}
+      activeIndex={activeDisplayIndex}
       onPress={handlePress}
       onLongPress={handleLongPress}
-      onShowMenu={onShowMenu}
+      onShowMenu={handleShowMenu}
       selectedList={selectedList}
       rowInfo={rowInfo.current}
       isShowAlbumName={isShowAlbumName}
       isShowInterval={isShowInterval}
+      metrics={getMusicSingingMetrics(item)}
     />
   )
   const getkey: FlatListType['keyExtractor'] = item => item.id
@@ -273,7 +293,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
       ref={flatListRef}
       onScroll={handleScroll}
       style={styles.list}
-      data={currentList}
+      data={displayList}
       maxToRenderPerBatch={4}
       numColumns={rowInfo.current.rowNum}
       horizontal={false}
@@ -283,8 +303,11 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
       initialNumToRender={12}
       renderItem={renderItem}
       keyExtractor={getkey}
-      extraData={activeIndex}
+      extraData={activeDisplayIndex}
       getItemLayout={getItemLayout}
+      ListEmptyComponent={isDuetFilter && currentList.length > 0
+        ? <View style={styles.empty}><Text color={theme['c-font-label']}>{t('list_filter_duet_empty')}</Text></View>
+        : null}
     />
   )
 })
@@ -296,6 +319,10 @@ const styles = createStyle({
   list: {
     flexGrow: 1,
     flexShrink: 1,
+  },
+  empty: {
+    alignItems: 'center',
+    paddingTop: 40,
   },
 })
 

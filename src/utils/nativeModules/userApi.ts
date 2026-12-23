@@ -2,10 +2,12 @@ import { NativeEventEmitter, NativeModules } from 'react-native'
 
 const { UserApiModule } = NativeModules
 
-let loadScriptInfo: LX.UserApi.UserApiInfo | null = null
-export const loadScript = (info: LX.UserApi.UserApiInfo & { script: string }) => {
-  loadScriptInfo = info
-  UserApiModule.loadScript({
+export const MAIN_INSTANCE_ID = 'main'
+
+const loadScriptInfoMap = new Map<string, LX.UserApi.UserApiInfo>()
+export const loadScript = (info: LX.UserApi.UserApiInfo & { script: string }, instanceId: string = MAIN_INSTANCE_ID) => {
+  loadScriptInfoMap.set(instanceId, info)
+  UserApiModule.loadInstanceScript(instanceId, {
     id: info.id,
     name: info.name,
     description: info.description,
@@ -30,8 +32,8 @@ export interface SendActions {
   request: LX.UserApi.UserApiRequestParams
   response: SendResponseParams
 }
-export const sendAction = <T extends keyof SendActions>(action: T, data: SendActions[T]) => {
-  UserApiModule.sendAction(action, JSON.stringify(data))
+export const sendAction = <T extends keyof SendActions>(action: T, data: SendActions[T], instanceId: string = MAIN_INSTANCE_ID) => {
+  UserApiModule.sendInstanceAction(instanceId, action, JSON.stringify(data))
 }
 
 // export const clearAppCache = CacheModule.clearAppCache as () => Promise<void>
@@ -74,20 +76,33 @@ export interface Actions {
   showUpdateAlert: UpdateInfoParams
   log: string
 }
-export type ActionsEvent = { [K in keyof Actions]: { action: K, data: Actions[K] } }[keyof Actions]
+export type ActionsEvent = { [K in keyof Actions]: { action: K, data: Actions[K], instanceId: string } }[keyof Actions]
 
 export const onScriptAction = (handler: (event: ActionsEvent) => void): () => void => {
   // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
   const eventEmitter = new NativeEventEmitter(UserApiModule)
   const eventListener = eventEmitter.addListener('api-action', event => {
-    if (event.data) event.data = JSON.parse(event.data as string)
+    const rawInstanceId = event?.instanceId as unknown
+    const instanceId: string = typeof rawInstanceId === 'string' && rawInstanceId ? rawInstanceId : MAIN_INSTANCE_ID
+    const loadScriptInfo = loadScriptInfoMap.get(instanceId)
+    // 多个监听器会收到同一个原生事件对象，这里不直接修改原对象，避免重复 JSON.parse
+    let data = event.data as unknown
+    if (typeof data === 'string' && data) {
+      try {
+        data = JSON.parse(data)
+      } catch {
+        data = null
+      }
+    }
     if (event.action == 'init') {
-      if (event.data.info) event.data.info = { ...loadScriptInfo, ...event.data.info }
-      else event.data.info = { ...loadScriptInfo }
+      const infoData = data as { info?: Record<string, unknown> } | null
+      if (infoData?.info) infoData.info = { ...loadScriptInfo, ...infoData.info }
+      else if (infoData) infoData.info = { ...loadScriptInfo }
     } else if (event.action == 'showUpdateAlert') {
       if (!loadScriptInfo?.allowShowUpdateAlert) return
     }
-    handler(event as ActionsEvent)
+    const actionEvent: ActionsEvent = { ...event, data, instanceId }
+    handler(actionEvent)
   })
 
   return () => {
@@ -95,6 +110,7 @@ export const onScriptAction = (handler: (event: ActionsEvent) => void): () => vo
   }
 }
 
-export const destroy = () => {
-  UserApiModule.destroy()
+export const destroy = (instanceId: string = MAIN_INSTANCE_ID) => {
+  loadScriptInfoMap.delete(instanceId)
+  UserApiModule.destroyInstance(instanceId)
 }

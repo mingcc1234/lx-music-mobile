@@ -3,6 +3,9 @@ import { memo } from 'react'
 import Section from '../../components/Section'
 import IsSavePlayTime from './IsSavePlayTime'
 import IsVolumeFade from './IsVolumeFade'
+import IsBassBoost from './IsBassBoost'
+import IsSurroundSound from './IsSurroundSound'
+import IsVocalClarity from './IsVocalClarity'
 import IsOfflineMode from './IsOfflineMode'
 import IsAutoSourceSwitch from './IsAutoSourceSwitch'
 import PlayHighQuality from './PlayHighQuality'
@@ -27,6 +30,9 @@ export default memo(() => {
     <Section title={t('setting_player')}>
       <IsSavePlayTime />
       <IsVolumeFade />
+      <IsBassBoost />
+      <IsSurroundSound />
+      <IsVocalClarity />
       <IsOfflineMode />
       <IsAutoSourceSwitch />
       <IsAutoCleanPlayedList />

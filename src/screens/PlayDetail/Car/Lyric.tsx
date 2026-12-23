@@ -29,10 +29,11 @@ interface CarLyricLineProps {
   text: string
   extendedLyrics: string[]
   state: LineState
+  fontScale: number
   onLayout: (index: number, height: number) => void
 }
 
-const CarLyricLine = memo(({ index, text, extendedLyrics, state, onLayout }: CarLyricLineProps) => {
+const CarLyricLine = memo(({ index, text, extendedLyrics, state, fontScale, onLayout }: CarLyricLineProps) => {
   const theme = useTheme()
   const textShadow = useTextShadow()
   // 用连续状态值驱动字号缩放、颜色与透明度的平滑过渡
@@ -58,10 +59,10 @@ const CarLyricLine = memo(({ index, text, extendedLyrics, state, onLayout }: Car
     }
   }, [anim, state])
 
-  const mainFontSize = setSpText(MAIN_ACTIVE_SIZE)
-  const extFontSize = setSpText(EXT_ACTIVE_SIZE)
-  const mainInactiveScale = setSpText(MAIN_INACTIVE_SIZE) / mainFontSize
-  const extInactiveScale = setSpText(EXT_INACTIVE_SIZE) / extFontSize
+  const mainFontSize = setSpText(MAIN_ACTIVE_SIZE * fontScale)
+  const extFontSize = setSpText(EXT_ACTIVE_SIZE * fontScale)
+  const mainInactiveScale = setSpText(MAIN_INACTIVE_SIZE * fontScale) / mainFontSize
+  const extInactiveScale = setSpText(EXT_INACTIVE_SIZE * fontScale) / extFontSize
 
   const opacity = anim.interpolate({
     inputRange: [0, 1, 2],
@@ -135,20 +136,22 @@ interface Props {
   lines?: Line[]
   activeLine?: number
   emptyText?: string
+  mode?: 'full' | 'single-line' | 'off'
+  fontScale?: number
 }
 
 /**
- * 车机播放页歌词：支持多行、单行（当前句 + 下一句）、关闭三种模式；
- * 可通过 props 传入外部歌词（手机蓝牙音乐）
+ * 车机/K歌播放页歌词：支持多行、单行（当前句 + 下一句）、关闭三种模式；
+ * 可通过 props 传入外部歌词（手机蓝牙音乐）与字号倍率
  */
-export default memo(({ lines: customLines, activeLine: customActiveLine, emptyText }: Props = {}) => {
+export default memo(({ lines: customLines, activeLine: customActiveLine, emptyText, mode: customMode, fontScale = 1 }: Props = {}) => {
   const ownLines = useLrcSet()
   const { line } = useLrcPlay()
   const lines = customLines ?? ownLines
   const settingLyricMode = useSettingValue('car.lyricMode')
   const drivingMode = useSettingValue('car.drivingMode')
   // 驾驶专注模式下强制精简为单行歌词，减少行车时的视觉干扰
-  const lyricMode = drivingMode && settingLyricMode == 'full' ? 'single-line' : settingLyricMode
+  const lyricMode = customMode ?? (drivingMode && settingLyricMode == 'full' ? 'single-line' : settingLyricMode)
   const theme = useTheme()
   const t = useI18n()
 
@@ -254,6 +257,7 @@ export default memo(({ lines: customLines, activeLine: customActiveLine, emptyTe
         text={item.text}
         extendedLyrics={item.extendedLyrics}
         state={getLineState(index, activeLine, visibleBefore, visibleAfter)}
+        fontScale={fontScale}
         onLayout={handleLineLayout}
       />,
     )

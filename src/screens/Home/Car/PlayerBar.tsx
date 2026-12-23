@@ -53,6 +53,7 @@ export default memo(() => {
   const { height: winHeight } = useWindowSize()
   const downloadFileName = useSettingValue('download.fileName')
   const allowProgressBarSeek = useSettingValue('common.allowProgressBarSeek')
+  const showTime = useSettingValue('tv.ktvShowTime')
   const t = useI18n()
   const phoneMusic = usePhoneMusicPlayback()
   const isPhoneMode = phoneMusic.active
@@ -132,7 +133,11 @@ export default memo(() => {
           <Text numberOfLines={1} size={13} color={theme['c-font-label']} style={styles.singer}>{singer}</Text>
         </TouchableOpacity>
         <View style={styles.progressRow}>
-          <Text size={12} color={theme['c-500']}>{nowStr}</Text>
+          {
+            showTime
+              ? <Text size={12} color={theme['c-500']}>{nowStr}</Text>
+              : null
+          }
           <View style={styles.progress}>
             {
               isPhoneMode
@@ -142,7 +147,11 @@ export default memo(() => {
                   : <ProgressPlain progress={progress} duration={maxPlayTime} buffered={buffered} />
             }
           </View>
-          <Text size={12} color={theme['c-500']}>{maxStr}</Text>
+          {
+            showTime
+              ? <Text size={12} color={theme['c-500']}>{maxStr}</Text>
+              : null
+          }
         </View>
       </View>
       <View style={styles.controls}>

@@ -64,10 +64,12 @@ export const getPicPath = async({
 export const getLyricInfo = async({
   musicInfo,
   isRefresh = false,
+  allowToggleSource,
   onToggleSource,
 }: {
   musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   isRefresh?: boolean
+  allowToggleSource?: boolean
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
 }): Promise<LX.Player.LyricInfo> => {
   if ('progress' in musicInfo) {
@@ -75,6 +77,6 @@ export const getLyricInfo = async({
   } else if (musicInfo.source == 'local') {
     return getLocalLyricInfo({ musicInfo, isRefresh, onToggleSource })
   } else {
-    return getOnlineLyricInfo({ musicInfo, isRefresh, onToggleSource })
+    return getOnlineLyricInfo({ musicInfo, isRefresh, allowToggleSource, onToggleSource })
   }
 }

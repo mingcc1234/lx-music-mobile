@@ -1,4 +1,4 @@
-import { type InitParams, onScriptAction, sendAction, type ResponseParams, type UpdateInfoParams, type RequestParams } from '@/utils/nativeModules/userApi'
+import { type InitParams, MAIN_INSTANCE_ID, onScriptAction, sendAction, type ResponseParams, type UpdateInfoParams, type RequestParams } from '@/utils/nativeModules/userApi'
 import { log, setUserApiList, setUserApiStatus } from '@/core/userApi'
 import { isBuiltinSourceSwitching, isMusicUrlRequestPending, recoverFromSourceInitFailure } from '@/core/carSources'
 import { getProbeApiId } from '@/core/apiSource'
@@ -198,6 +198,8 @@ export default async(setting: LX.AppSetting) => {
     if (!global.lx.apiInitPromise[1]) global.lx.apiInitPromise[2](status)
   }
   const showUpdateAlert = ({ name, log, updateUrl }: UpdateInfoParams) => {
+    // 更新服务不可达时脚本会发送“请手动查看更新”的提示，直接忽略，不弹窗打扰
+    if (/无法连接到?服务器|手动查看更新/.test(log)) return
     if (updateUrl) {
       void confirmDialog({
         message: `${global.i18n.t('user_api_update_alert', { name })}\n${log}`,
@@ -221,6 +223,8 @@ export default async(setting: LX.AppSetting) => {
   }
 
   onScriptAction((event) => {
+    // 并发匹配池的实例事件由 sourcePool 单独处理，这里只处理主音源实例
+    if (event.instanceId !== MAIN_INSTANCE_ID) return
     // console.log('script actuon: ', event)
     switch (event.action) {
       case 'init':

@@ -3,6 +3,7 @@ import { forwardRef, useImperativeHandle, useMemo, useState } from 'react'
 import Basic from './settings/Basic'
 import Player from './settings/Player'
 import Car from './settings/Car'
+import Tv from './settings/Tv'
 import LyricDesktop from './settings/LyricDesktop'
 import Search from './settings/Search'
 import List from './settings/List'
@@ -16,6 +17,7 @@ export const SETTING_SCREENS = [
   'basic',
   'player',
   'car',
+  'tv',
   'lyric_desktop',
   'search',
   'list',
@@ -52,6 +54,7 @@ const Main = forwardRef<MainType, {}>((props, ref) => {
     switch (id) {
       case 'player': return <Player />
       case 'car': return <Car />
+      case 'tv': return <Tv />
       case 'lyric_desktop': return <LyricDesktop />
       case 'search': return <Search />
       case 'list': return <List />

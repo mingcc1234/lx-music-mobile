@@ -13,16 +13,20 @@ import Text from '@/components/common/Text'
 import { LIST_IDS } from '@/config/constant'
 import Loading from '@/components/common/Loading'
 import { useSettingValue } from '@/store/setting/hook'
+import { useI18n } from '@/lang'
 
 export interface ActiveListProps {
+  isDuetFilter: boolean
   onShowSearchBar: () => void
   onScrollToTop: () => void
+  onToggleDuetFilter: () => void
 }
 export interface ActiveListType {
   setVisibleBar: (visible: boolean) => void
 }
 
-export default forwardRef<ActiveListType, ActiveListProps>(({ onShowSearchBar, onScrollToTop }, ref) => {
+export default forwardRef<ActiveListType, ActiveListProps>(({ isDuetFilter, onShowSearchBar, onScrollToTop, onToggleDuetFilter }, ref) => {
+  const t = useI18n()
   const theme = useTheme()
   const currentListId = useActiveListId()
   const fetching = useListFetching(currentListId)
@@ -63,6 +67,14 @@ export default forwardRef<ActiveListType, ActiveListProps>(({ onShowSearchBar, o
       <Icon style={styles.currentListIcon} color={theme['c-button-font']} name="chevron-right" size={12} />
       { fetching ? <Loading color={theme['c-button-font']} style={styles.loading} /> : null }
       <Text style={styles.currentListText} numberOfLines={1} color={theme['c-button-font']}>{currentListName}</Text>
+      <TouchableOpacity
+        style={styles.currentListFilterBtn}
+        onPress={onToggleDuetFilter}
+        accessibilityRole="button"
+        accessibilityState={{ selected: isDuetFilter }}
+      >
+        <Text size={13} color={isDuetFilter ? theme['c-primary-font'] : theme['c-button-font']}>{t('list_filter_duet')}</Text>
+      </TouchableOpacity>
       <TouchableOpacity style={styles.currentListBtns} onPress={onShowSearchBar}>
         <Icon color={theme['c-button-font']} name="search-2" />
       </TouchableOpacity>
@@ -96,6 +108,13 @@ const styles = createStyle({
   },
   loading: {
     marginRight: 5,
+  },
+  currentListFilterBtn: {
+    paddingLeft: 8,
+    paddingRight: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+    height: '100%',
   },
   currentListBtns: {
     width: 46,

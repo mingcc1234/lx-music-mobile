@@ -54,6 +54,19 @@ export const useStatusText = () => {
   return value
 }
 
+export const useTempPlayList = () => {
+  const [value, update] = useState(state.tempPlayList)
+
+  useEffect(() => {
+    global.state_event.on('playTempPlayListChanged', update)
+    return () => {
+      global.state_event.off('playTempPlayListChanged', update)
+    }
+  }, [])
+
+  return value
+}
+
 export const useIsPlay = () => {
   const [value, update] = useState(state.isPlay)
 
