@@ -27,7 +27,7 @@ import { refreshKtvServerUrl, useKtvServerUrl } from '@/core/ktv'
 import { useI18n } from '@/lang'
 import { usePhoneMusicPlayback } from '@/store/phoneMusic/hook'
 import { sendPhoneMusicCommand } from '@/core/phoneMusic'
-import { openPhoneMusicAccessSettings } from '@/utils/nativeModules/car'
+import { openBluetoothMusicApp, openPhoneMusicAccessSettings } from '@/utils/nativeModules/car'
 
 const ControlBtn = ({ icon, size, onPress, primary = false, loading = false }: {
   icon: string
@@ -77,6 +77,8 @@ export default memo(({ componentId }: { componentId: string }) => {
   const showTime = useSettingValue('tv.ktvShowTime')
   const qrOrder = useSettingValue('tv.qrOrder')
   const remoteControl = useSettingValue('car.remoteControl')
+  const bluetoothMusicApp = useSettingValue('car.bluetoothMusicApp')
+  const bluetoothMusicActivity = useSettingValue('car.bluetoothMusicActivity')
   const serverUrl = useKtvServerUrl()
   const showPhoneQr = qrOrder || remoteControl
   // 非K歌模式的播放详情页二维码统一为手机遥控，扫码点歌仅在K歌模式显示
@@ -139,6 +141,12 @@ export default memo(({ componentId }: { componentId: string }) => {
 
   const handleBack = () => {
     void pop(componentId)
+  }
+
+  const handleOpenBluetoothMusicApp = () => {
+    void openBluetoothMusicApp(bluetoothMusicApp, bluetoothMusicActivity).then((pkg) => {
+      if (!pkg) toast(t('car_phone_music_debug_not_found'), 'long')
+    })
   }
 
   const handleSwitchSource = () => {
@@ -244,6 +252,21 @@ export default memo(({ componentId }: { componentId: string }) => {
             onPress={handleBack}
           >
             <Icon name="chevron-left" rawSize={compact ? 24 : 28} color={theme['c-font']} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            activeOpacity={0.6}
+            onPress={handleOpenBluetoothMusicApp}
+            style={[styles.btAppBtn, {
+              height: switchBtnHeight,
+              paddingHorizontal: compact ? 10 : 14,
+              borderColor: theme['c-primary-alpha-800'],
+              backgroundColor: theme['c-primary-alpha-900'],
+            }]}
+          >
+            <IconMaterialCommunityIcons name="bluetooth-audio" size={compact ? 16 : 18} color={theme['c-primary-font']} />
+            <Text size={compact ? 13 : 15} color={theme['c-primary-font']} style={styles.switchBtnText}>
+              {t('car_open_bluetooth_music_app')}
+            </Text>
           </TouchableOpacity>
         </View>
         {
@@ -466,7 +489,15 @@ const styles = StyleSheet.create({
     width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     paddingVertical: 4,
+  },
+  btAppBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 20,
+    borderWidth: 1,
   },
   backBtn: {
     width: 56,

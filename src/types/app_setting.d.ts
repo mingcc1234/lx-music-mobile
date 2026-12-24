@@ -477,6 +477,16 @@ declare global {
       'car.receiveApk': boolean
 
       /**
+       * 用户自选的车机蓝牙音乐应用包名（空字符串表示自动识别）
+       */
+      'car.bluetoothMusicApp': string
+
+      /**
+       * 用户自选的车机蓝牙音乐应用页面 Activity 全名（空字符串表示自动选择页面）
+       */
+      'car.bluetoothMusicActivity': string
+
+      /**
        * K歌模式（播放页全屏大字歌词 + 扫码点歌）
        */
       'tv.ktvMode': boolean

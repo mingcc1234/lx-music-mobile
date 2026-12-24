@@ -13,9 +13,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
@@ -76,11 +76,15 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -133,6 +137,8 @@ public class CarModule extends ReactContextBaseJavaModule {
   private boolean phoneMusicSessionsListenerRegistered = false;
   private boolean lastOwnPlaying = false;
   private PhoneMusicListenerService.MediaMeta notificationMeta = null;
+  private String cachedBtAppCandidates = null;
+  private long cachedBtAppCandidatesAt = 0;
   private final MediaSessionManager.OnActiveSessionsChangedListener phoneMusicSessionsListener = new MediaSessionManager.OnActiveSessionsChangedListener() {
     @Override
     public void onActiveSessionsChanged(List<MediaController> controllers) {
@@ -904,15 +910,20 @@ public class CarModule extends ReactContextBaseJavaModule {
   /**
    * 检测到手机播放音乐后，自动打开车机上的蓝牙音乐应用，
    * 短暂停留让车机切换到蓝牙音频通道后再切回本应用界面。
+   * preferredPackage 非空时优先打开用户自选的车机蓝牙音乐应用，
+   * preferredActivity 非空时优先打开该应用内用户选定的页面。
    * 返回被打开的蓝牙音乐应用包名，找不到可启动的应用时返回空字符串。
    */
   @ReactMethod
-  public void openBluetoothMusicApp(final Promise promise) {
+  public void openBluetoothMusicApp(final String preferredPackage, final String preferredActivity, final Promise promise) {
     mainHandler.post(new Runnable() {
       @Override
       public void run() {
         try {
-          AppTarget target = resolveBluetoothMusicPackage();
+          String preferred = preferredPackage == null ? "" : preferredPackage.trim();
+          String preferredPage = preferredActivity == null ? "" : preferredActivity.trim();
+          AppTarget target = preferred.isEmpty() ? null : resolveBluetoothMusicPackageByName(preferred, preferredPage);
+          if (target == null) target = resolveBluetoothMusicPackage();
           if (target == null || !launchPackage(target)) {
             promise.resolve("");
             return;
@@ -931,19 +942,272 @@ public class CarModule extends ReactContextBaseJavaModule {
     });
   }
 
+  /**
+   * 获取已安装应用列表，供用户在设置中选择车机蓝牙音乐应用
+   */
+  @ReactMethod
+  public void getInstalledApps(final Promise promise) {
+    mainHandler.post(new Runnable() {
+      @Override
+      public void run() {
+        try {
+          promise.resolve(listInstalledApps());
+        } catch (Exception e) {
+          promise.resolve(Arguments.createArray());
+        }
+      }
+    });
+  }
+
+  /**
+   * 获取指定应用内可单独启动的页面（Activity）列表，供用户选择蓝牙音乐页面
+   */
+  @ReactMethod
+  public void getAppActivities(final String packageName, final Promise promise) {
+    mainHandler.post(new Runnable() {
+      @Override
+      public void run() {
+        try {
+          promise.resolve(listPackageActivities(packageName));
+        } catch (Exception e) {
+          promise.resolve(Arguments.createArray());
+        }
+      }
+    });
+  }
+
+  private WritableArray listPackageActivities(String packageName) {
+    WritableArray result = Arguments.createArray();
+    if (packageName == null || packageName.isEmpty()) return result;
+    PackageManager pm = reactContext.getPackageManager();
+    try {
+      PackageInfo pkgInfo = pm.getPackageInfo(packageName, PackageManager.GET_ACTIVITIES);
+      if (pkgInfo == null || pkgInfo.activities == null) return result;
+      String launchActivity = getLaunchActivityName(pm, packageName);
+      ActivitySummary summary = summarizePackageActivities(pkgInfo.activities, launchActivity);
+      Map<String, ActivityInfo> infoMap = new LinkedHashMap<>();
+      for (ActivityInfo activity : pkgInfo.activities) {
+        if (activity == null || activity.name == null || !activity.enabled) continue;
+        // 仅列出可从外部启动的页面，避免选择后无法打开
+        if (!activity.exported && !activity.name.equals(launchActivity)) continue;
+        infoMap.put(activity.name, activity);
+      }
+      LinkedHashSet<String> ordered = new LinkedHashSet<>();
+      for (String name : summary.orderedNames) {
+        if (infoMap.containsKey(name)) ordered.add(name);
+      }
+      if (launchActivity != null && infoMap.containsKey(launchActivity)) ordered.add(launchActivity);
+      List<String> rest = new ArrayList<>();
+      for (String name : infoMap.keySet()) {
+        if (!ordered.contains(name)) rest.add(name);
+      }
+      Collections.sort(rest);
+      ordered.addAll(rest);
+      String appLabel = getAppLabel(pm, pkgInfo);
+      for (String name : ordered) {
+        ActivityInfo activity = infoMap.get(name);
+        String label = "";
+        try {
+          CharSequence text = activity.loadLabel(pm);
+          label = text == null ? "" : text.toString().trim();
+        } catch (Exception ignored) {
+        }
+        if (label.isEmpty() || label.equals(packageName) || (!appLabel.isEmpty() && label.equals(appLabel))) {
+          label = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : name;
+        }
+        WritableMap item = Arguments.createMap();
+        item.putString("name", name);
+        item.putString("label", label);
+        result.pushMap(item);
+      }
+    } catch (Exception ignored) {
+    }
+    return result;
+  }
+
   private static class AppTarget {
     final String packageName;
-    final String activityName;
+    final List<String> activityNames;
 
-    AppTarget(String packageName, String activityName) {
+    AppTarget(String packageName, List<String> activityNames) {
       this.packageName = packageName;
+      this.activityNames = activityNames == null ? new ArrayList<String>() : activityNames;
+    }
+  }
+
+  private static class ActivitySummary {
+    final List<String> orderedNames = new ArrayList<>();
+    boolean hasMusic = false;
+    boolean hasBt = false;
+    boolean hasExported = false;
+  }
+
+  private static class InstalledApp {
+    final String packageName;
+    final String label;
+    final String activityName;
+    final int score;
+
+    InstalledApp(String packageName, String label, String activityName, int score) {
+      this.packageName = packageName;
+      this.label = label;
       this.activityName = activityName == null ? "" : activityName;
+      this.score = score;
+    }
+  }
+
+  private static boolean containsAny(String text, String... keywords) {
+    if (text == null || text.isEmpty()) return false;
+    for (String keyword : keywords) {
+      if (text.contains(keyword)) return true;
+    }
+    return false;
+  }
+
+  private static void addIfAbsent(List<String> list, String value) {
+    if (value == null || value.isEmpty() || list.contains(value)) return;
+    list.add(value);
+  }
+
+  private static String getAppLabel(PackageManager pm, PackageInfo pkgInfo) {
+    try {
+      CharSequence text = pkgInfo.applicationInfo == null ? null : pkgInfo.applicationInfo.loadLabel(pm);
+      return text == null ? "" : text.toString().trim();
+    } catch (Exception e) {
+      return "";
+    }
+  }
+
+  private String getLaunchActivityName(PackageManager pm, String pkg) {
+    try {
+      Intent launchIntent = pm.getLaunchIntentForPackage(pkg);
+      if (launchIntent != null && launchIntent.getComponent() != null) {
+        return launchIntent.getComponent().getClassName();
+      }
+    } catch (Exception ignored) {
+    }
+    return "";
+  }
+
+  /**
+   * 按「音乐+蓝牙界面 → 音乐界面 → 蓝牙界面 → 默认入口 → 其它可用 Activity」排序包内 Activity，
+   * 避免直接启动包默认入口打开通话记录/拨号等非音乐界面
+   */
+  private ActivitySummary summarizePackageActivities(ActivityInfo[] activities, String launchActivity) {
+    ActivitySummary summary = new ActivitySummary();
+    List<String> musicBtActivities = new ArrayList<>();
+    List<String> musicActivities = new ArrayList<>();
+    List<String> btActivities = new ArrayList<>();
+    List<String> exportedActivities = new ArrayList<>();
+    List<String> allActivities = new ArrayList<>();
+    if (activities != null) {
+      for (ActivityInfo activity : activities) {
+        if (activity == null || activity.name == null || !activity.enabled) continue;
+        String nameLower = activity.name.toLowerCase(Locale.US);
+        boolean nameHasMusic = containsAny(nameLower, "music", "player", "a2dp", "avrcp", "media", "audio");
+        boolean nameHasBt = isBluetoothPackage(nameLower) || containsAny(nameLower, "bluetooth", "blue");
+        if (nameHasMusic) summary.hasMusic = true;
+        if (nameHasBt) summary.hasBt = true;
+        allActivities.add(activity.name);
+        if (activity.exported) {
+          summary.hasExported = true;
+          exportedActivities.add(activity.name);
+        }
+        if (nameHasMusic && nameHasBt) musicBtActivities.add(activity.name);
+        else if (nameHasMusic) musicActivities.add(activity.name);
+        else if (nameHasBt) btActivities.add(activity.name);
+      }
+    }
+    try {
+      for (String name : musicBtActivities) addIfAbsent(summary.orderedNames, name);
+      for (String name : musicActivities) addIfAbsent(summary.orderedNames, name);
+      for (String name : btActivities) addIfAbsent(summary.orderedNames, name);
+      addIfAbsent(summary.orderedNames, launchActivity);
+      for (String name : exportedActivities) addIfAbsent(summary.orderedNames, name);
+      for (String name : allActivities) addIfAbsent(summary.orderedNames, name);
+    } catch (Exception ignored) {
+    }
+    return summary;
+  }
+
+  /**
+   * 按用户自选包名解析车机蓝牙音乐应用；preferredActivity 非空时将其排在页面列表首位
+   */
+  private AppTarget resolveBluetoothMusicPackageByName(String packageName, String preferredActivity) {
+    if (packageName == null || packageName.isEmpty()) return null;
+    PackageManager pm = reactContext.getPackageManager();
+    try {
+      PackageInfo pkgInfo = pm.getPackageInfo(packageName, PackageManager.GET_ACTIVITIES);
+      if (pkgInfo == null) return null;
+      if (pkgInfo.applicationInfo != null && !pkgInfo.applicationInfo.enabled) return null;
+      String launchActivity = getLaunchActivityName(pm, packageName);
+      ActivitySummary summary = summarizePackageActivities(pkgInfo.activities, launchActivity);
+      if (!summary.hasExported && launchActivity.isEmpty()) return null;
+      List<String> orderedNames = new ArrayList<>();
+      addIfAbsent(orderedNames, preferredActivity);
+      for (String name : summary.orderedNames) addIfAbsent(orderedNames, name);
+      return new AppTarget(packageName, orderedNames);
+    } catch (Exception e) {
+      return null;
     }
   }
 
   /**
+   * 列出可启动的已安装应用（蓝牙/音乐相关应用优先），供设置页选择
+   */
+  private WritableArray listInstalledApps() {
+    WritableArray result = Arguments.createArray();
+    PackageManager pm = reactContext.getPackageManager();
+    String ownPackage = reactContext.getPackageName();
+    List<PackageInfo> packages = null;
+    try {
+      packages = pm.getInstalledPackages(PackageManager.GET_ACTIVITIES);
+    } catch (Exception ignored) {
+    }
+    if (packages == null) return result;
+    List<InstalledApp> apps = new ArrayList<>();
+    for (PackageInfo pkgInfo : packages) {
+      if (pkgInfo == null || pkgInfo.packageName == null) continue;
+      if (pkgInfo.applicationInfo != null && !pkgInfo.applicationInfo.enabled) continue;
+      String pkg = pkgInfo.packageName;
+      if (ownPackage.equals(pkg)) continue;
+      String launchActivity = getLaunchActivityName(pm, pkg);
+      ActivitySummary summary = summarizePackageActivities(pkgInfo.activities, launchActivity);
+      if (!summary.hasExported && launchActivity.isEmpty()) continue;
+      String label = getAppLabel(pm, pkgInfo);
+      String labelLower = label.toLowerCase(Locale.US);
+      String pkgLower = pkg.toLowerCase(Locale.US);
+      boolean btHint = isBluetoothPackage(pkg) || containsAny(labelLower, "蓝牙", "蓝芽", "bluetooth") || summary.hasBt;
+      boolean musicHint = containsAny(labelLower, "音乐", "音樂", "music", "播放", "音频", "音讯", "音訊", "audio", "player", "媒体", "媒體") ||
+        containsAny(pkgLower, "music", "player", "audio", "media") || summary.hasMusic;
+      int score = 0;
+      if (btHint && musicHint) score += 30;
+      else if (btHint) score += 15;
+      else if (musicHint) score += 5;
+      if (!launchActivity.isEmpty()) score += 3;
+      apps.add(new InstalledApp(pkg, label.isEmpty() ? pkg : label, summary.orderedNames.get(0), score));
+    }
+    Collections.sort(apps, new Comparator<InstalledApp>() {
+      @Override
+      public int compare(InstalledApp first, InstalledApp second) {
+        if (first.score != second.score) return second.score - first.score;
+        return first.label.toLowerCase(Locale.US).compareTo(second.label.toLowerCase(Locale.US));
+      }
+    });
+    for (InstalledApp app : apps) {
+      WritableMap item = Arguments.createMap();
+      item.putString("packageName", app.packageName);
+      item.putString("label", app.label);
+      item.putString("activityName", app.activityName);
+      result.pushMap(item);
+    }
+    return result;
+  }
+
+  /**
    * 查找车机上用于播放手机蓝牙音乐的应用：优先使用蓝牙媒体会话/通知所属包名，
-   * 其次按包名与桌面应用名称中的蓝牙/音乐关键词匹配，并排除电话/通话记录/联系人等非音乐应用
+   * 其次扫描全部已安装应用（含桌面无图标的应用）按包名、应用名称与 Activity 名称中的蓝牙/音乐关键词匹配，
+   * 并排除电话/通话记录/联系人/设置等非音乐应用
    */
   private AppTarget resolveBluetoothMusicPackage() {
     LinkedHashSet<String> bluetoothPackages = new LinkedHashSet<>();
@@ -978,71 +1242,74 @@ public class CarModule extends ReactContextBaseJavaModule {
     String ownPackage = reactContext.getPackageName();
     AppTarget bestTarget = null;
     int bestScore = 0;
+    List<PackageInfo> packages = null;
     try {
-      Intent launcherIntent = new Intent(Intent.ACTION_MAIN);
-      launcherIntent.addCategory(Intent.CATEGORY_LAUNCHER);
-      List<ResolveInfo> activities = pm.queryIntentActivities(launcherIntent, 0);
-      if (activities != null) {
-        for (ResolveInfo info : activities) {
-          if (info == null || info.activityInfo == null) continue;
-          String pkg = info.activityInfo.packageName;
-          String activityName = info.activityInfo.name;
-          if (pkg == null || ownPackage.equals(pkg)) continue;
-          String label = "";
-          try {
-            CharSequence text = info.loadLabel(pm);
-            label = text == null ? "" : text.toString().toLowerCase(Locale.US);
-          } catch (Exception ignored) {
-          }
-          String pkgLower = pkg.toLowerCase(Locale.US);
-          boolean btPackage = isBluetoothPackage(pkg);
-          boolean labelHasBt = label.contains("蓝牙") || label.contains("bluetooth") || isBluetoothPackage(label);
-          boolean labelHasMusic = label.contains("音乐") || label.contains("music") ||
-            label.contains("播放") || label.contains("音频") || label.contains("audio") ||
-            label.contains("player") || label.contains("media");
-          boolean pkgHasMusic = pkgLower.contains("music") || pkgLower.contains("player") || pkgLower.contains("audio");
-          // 排除通话/联系人/拨号/设置等非音乐类应用，避免把蓝牙电话或通话记录应用当成蓝牙音乐应用
-          boolean labelIsNonMusic = label.contains("电话") || label.contains("通话") || label.contains("拨号") ||
-            label.contains("联系人") || label.contains("通讯录") || label.contains("短信") || label.contains("信息") ||
-            label.contains("phone") || label.contains("call") || label.contains("dial") ||
-            label.contains("contact") || label.contains("sms") || label.contains("message") ||
-            label.contains("设置") || label.contains("setting");
-          boolean pkgIsNonMusic = pkgLower.contains("phone") || pkgLower.contains("dial") ||
-            pkgLower.contains("contact") || pkgLower.contains("call") || pkgLower.contains("telecom") ||
-            pkgLower.contains("sms") || pkgLower.contains("setting") || pkgLower.contains("incallui");
-          if ((labelIsNonMusic || pkgIsNonMusic) && !labelHasMusic) continue;
-          boolean fromBluetoothMedia = bluetoothPackages.contains(pkg);
-          boolean musicRelated = labelHasMusic || pkgHasMusic;
-          if (!fromBluetoothMedia && !(musicRelated && (labelHasBt || btPackage))) continue;
-          int score = 0;
-          if (fromBluetoothMedia) score += 20;
-          if (labelHasBt && labelHasMusic) score += 10;
-          else if (btPackage && musicRelated) score += 6;
-          else if (labelHasBt && musicRelated) score += 6;
-          if (labelHasMusic) score += 4;
-          if (pkgHasMusic) score += 4;
-          if (score > bestScore) {
-            bestScore = score;
-            bestTarget = new AppTarget(pkg, activityName);
-          }
+      packages = pm.getInstalledPackages(PackageManager.GET_ACTIVITIES);
+    } catch (Exception ignored) {
+    }
+    if (packages != null) {
+      for (PackageInfo pkgInfo : packages) {
+        if (pkgInfo == null || pkgInfo.packageName == null) continue;
+        if (pkgInfo.applicationInfo != null && !pkgInfo.applicationInfo.enabled) continue;
+        String pkg = pkgInfo.packageName;
+        if (ownPackage.equals(pkg)) continue;
+        String pkgLower = pkg.toLowerCase(Locale.US);
+        String label = getAppLabel(pm, pkgInfo).toLowerCase(Locale.US);
+        String launchActivity = getLaunchActivityName(pm, pkg);
+        ActivitySummary summary = summarizePackageActivities(pkgInfo.activities, launchActivity);
+
+        boolean fromBluetoothMedia = bluetoothPackages.contains(pkg);
+        boolean btPackage = isBluetoothPackage(pkg);
+        boolean labelHasBt = containsAny(label, "蓝牙", "蓝芽", "bluetooth", "bt");
+        boolean labelHasMusic = containsAny(label, "音乐", "音樂", "music", "播放", "音频", "音讯", "音訊", "audio", "player", "媒体", "媒體", "media");
+        boolean pkgHasMusic = containsAny(pkgLower, "music", "player", "audio", "media");
+        // 排除通话/联系人/拨号/设置等非音乐类应用，避免把蓝牙电话或通话记录应用当成蓝牙音乐应用
+        boolean labelIsNonMusic = containsAny(label, "电话", "電話", "通话", "通話", "拨号", "撥號", "联系人", "聯絡人", "通讯录", "通訊錄", "短信", "信息", "phone", "call", "dial", "contact", "sms", "message", "设置", "設定", "setting");
+        boolean pkgIsNonMusic = containsAny(pkgLower, "phone", "dial", "contact", "call", "telecom", "sms", "setting", "incallui");
+
+        boolean hasMusicHint = labelHasMusic || pkgHasMusic || summary.hasMusic;
+        boolean hasBtHint = btPackage || labelHasBt || summary.hasBt || fromBluetoothMedia;
+        if ((labelIsNonMusic || pkgIsNonMusic) && !labelHasMusic && !summary.hasMusic) continue;
+        // 系统蓝牙服务包没有音乐界面，仅在确实存在音乐入口时才考虑
+        if ("com.android.bluetooth".equals(pkg) && !hasMusicHint) continue;
+        boolean strongCandidate = fromBluetoothMedia || (hasBtHint && hasMusicHint);
+        // 兜底：包名明确为蓝牙应用（如 com.xxx.bt）但无任何音乐关键词时，仍尝试打开它
+        boolean weakCandidate = btPackage;
+        if (!strongCandidate && !weakCandidate) continue;
+        if (summary.orderedNames.isEmpty()) continue;
+
+        int score = 0;
+        if (fromBluetoothMedia) score += 100;
+        if (labelHasBt && labelHasMusic) score += 40;
+        if (btPackage && hasMusicHint) score += 30;
+        else if (hasBtHint && hasMusicHint) score += 20;
+        if (labelHasMusic) score += 8;
+        if (pkgHasMusic) score += 8;
+        if (summary.hasMusic) score += 8;
+        if (btPackage) score += 6;
+        if (labelHasBt) score += 6;
+        if (weakCandidate && !strongCandidate) score += 2;
+        if (score > bestScore) {
+          bestScore = score;
+          bestTarget = new AppTarget(pkg, summary.orderedNames);
         }
       }
-    } catch (Exception ignored) {
     }
     if (bestTarget != null) return bestTarget;
     for (String pkg : bluetoothPackages) {
-      if (pm.getLaunchIntentForPackage(pkg) != null) return new AppTarget(pkg, "");
+      if (pm.getLaunchIntentForPackage(pkg) != null) return new AppTarget(pkg, null);
     }
     return null;
   }
 
   private boolean launchPackage(AppTarget target) {
     // 部分车机把蓝牙电话、通话记录与蓝牙音乐放在同一应用包的不同入口 Activity，
-    // 直接按包名启动会打开默认主入口（通话记录），需按解析到的音乐入口显式启动
-    if (!target.activityName.isEmpty()) {
+    // 直接按包名启动会打开默认主入口（通话记录），需按解析到的音乐入口依次尝试
+    for (String activityName : target.activityNames) {
+      if (activityName == null || activityName.isEmpty()) continue;
       try {
         Intent intent = new Intent();
-        intent.setClassName(target.packageName, target.activityName);
+        intent.setClassName(target.packageName, activityName);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         reactContext.startActivity(intent);
         return true;
@@ -1059,6 +1326,53 @@ public class CarModule extends ReactContextBaseJavaModule {
     } catch (Exception e) {
       return false;
     }
+  }
+
+  /**
+   * 列出车机上蓝牙/音乐相关的应用，供诊断检测不到蓝牙音乐应用时参考
+   */
+  private String describeBluetoothAppCandidates() {
+    long now = SystemClock.elapsedRealtime();
+    if (cachedBtAppCandidates != null && now - cachedBtAppCandidatesAt < 30000) {
+      return cachedBtAppCandidates;
+    }
+    PackageManager pm = reactContext.getPackageManager();
+    String ownPackage = reactContext.getPackageName();
+    List<String> items = new ArrayList<>();
+    try {
+      List<PackageInfo> packages = pm.getInstalledPackages(0);
+      if (packages != null) {
+        for (PackageInfo pkgInfo : packages) {
+          if (pkgInfo == null || pkgInfo.packageName == null) continue;
+          if (pkgInfo.applicationInfo != null && !pkgInfo.applicationInfo.enabled) continue;
+          String pkg = pkgInfo.packageName;
+          if (ownPackage.equals(pkg)) continue;
+          String label = "";
+          try {
+            CharSequence text = pkgInfo.applicationInfo == null ? null : pkgInfo.applicationInfo.loadLabel(pm);
+            label = text == null ? "" : text.toString().trim();
+          } catch (Exception ignored) {
+          }
+          String labelLower = label.toLowerCase(Locale.US);
+          String pkgLower = pkg.toLowerCase(Locale.US);
+          boolean btRelated = isBluetoothPackage(pkg) || containsAny(labelLower, "蓝牙", "蓝芽", "bluetooth");
+          boolean musicRelated = containsAny(pkgLower, "music", "player", "audio", "media") ||
+            containsAny(labelLower, "音乐", "音樂", "music", "播放", "音频", "音讯", "音訊", "audio", "player", "媒体", "媒體");
+          if (!btRelated && !musicRelated) continue;
+          items.add(label.isEmpty() ? pkg : label + "(" + pkg + ")");
+          if (items.size() >= 8) break;
+        }
+      }
+    } catch (Exception ignored) {
+    }
+    StringBuilder builder = new StringBuilder();
+    for (String item : items) {
+      if (builder.length() > 0) builder.append("、");
+      builder.append(item);
+    }
+    cachedBtAppCandidates = builder.toString();
+    cachedBtAppCandidatesAt = now;
+    return cachedBtAppCandidates;
   }
 
   private boolean bringAppToFront() {
@@ -1257,8 +1571,12 @@ public class CarModule extends ReactContextBaseJavaModule {
     if (sessions == null) return null;
     String ownPackage = reactContext.getPackageName();
     MediaController bluetoothPlaying = null;
+    boolean bluetoothPlayingHasMeta = false;
     MediaController bluetoothOther = null;
+    boolean bluetoothOtherHasMeta = false;
     MediaController otherPlaying = null;
+    boolean otherPlayingHasMeta = false;
+    MediaController otherPausedWithMeta = null;
     for (MediaController controller : sessions) {
       if (controller == null) continue;
       String packageName;
@@ -1269,19 +1587,59 @@ public class CarModule extends ReactContextBaseJavaModule {
       }
       if (packageName == null || ownPackage.equals(packageName)) continue;
       boolean playing = isPlayingState(safePlaybackState(controller));
+      boolean hasMeta = controllerHasMetadata(controller);
       if (isBluetoothPackage(packageName)) {
         if (playing) {
-          bluetoothPlaying = controller;
-          break;
+          if (bluetoothPlaying == null || (hasMeta && !bluetoothPlayingHasMeta)) {
+            bluetoothPlaying = controller;
+            bluetoothPlayingHasMeta = hasMeta;
+          }
+        } else if (bluetoothOther == null || (hasMeta && !bluetoothOtherHasMeta)) {
+          bluetoothOther = controller;
+          bluetoothOtherHasMeta = hasMeta;
         }
-        if (bluetoothOther == null) bluetoothOther = controller;
-      } else if (playing && otherPlaying == null) {
-        otherPlaying = controller;
+      } else if (playing) {
+        if (otherPlaying == null || (hasMeta && !otherPlayingHasMeta)) {
+          otherPlaying = controller;
+          otherPlayingHasMeta = hasMeta;
+        }
+      } else if (hasMeta && otherPausedWithMeta == null) {
+        // 车机蓝牙音乐页面的会话可能未上报播放状态，但仍携带歌名等元数据，需要作为兜底选中
+        otherPausedWithMeta = controller;
       }
     }
     if (bluetoothPlaying != null) return bluetoothPlaying;
     if (bluetoothOther != null) return bluetoothOther;
-    return otherPlaying;
+    if (otherPlaying != null) return otherPlaying;
+    return otherPausedWithMeta;
+  }
+
+  private static String safeMetadataString(MediaMetadata metadata, String key) {
+    if (metadata == null) return "";
+    try {
+      Object value = metadata.getText(key);
+      if (value instanceof CharSequence) {
+        String text = value.toString().trim();
+        if (!text.isEmpty()) return text;
+      }
+    } catch (Exception ignored) {
+    }
+    try {
+      String value = metadata.getString(key);
+      return value == null ? "" : value.trim();
+    } catch (Exception ignored) {
+      return "";
+    }
+  }
+
+  private static boolean controllerHasMetadata(MediaController controller) {
+    if (controller == null) return false;
+    try {
+      MediaMetadata metadata = controller.getMetadata();
+      return !safeMetadataString(metadata, MediaMetadata.METADATA_KEY_TITLE).isEmpty();
+    } catch (Exception e) {
+      return false;
+    }
   }
 
   private boolean sameSession(MediaController first, MediaController second) {
@@ -1404,23 +1762,25 @@ public class CarModule extends ReactContextBaseJavaModule {
     // 部分车机不作为标准 A2DP Sink 上报连接状态，但蓝牙媒体会话/通知存在时说明手机已通过蓝牙连接
     boolean bluetoothMediaLinked = hasSession && isBluetoothPackage(sessionPackage);
     bluetoothMediaLinked = bluetoothMediaLinked || (meta != null && isBluetoothPackage(meta.packageName));
-    boolean connected = isA2dpConnected() || a2dpSinkPlaying || bluetoothMediaLinked || hasSession || meta != null;
+    boolean explicitBluetoothMedia = a2dpSinkPlaying || bluetoothMediaLinked || hasSession || meta != null;
+    boolean connected = isA2dpConnected() || explicitBluetoothMedia;
     boolean adapterEnabled = isBluetoothAdapterEnabled();
-    // 部分车机（厂商定制蓝牙芯片）完全不向第三方应用暴露蓝牙连接状态，也不产生媒体会话/通知，
+    // 部分车机（厂商定制蓝牙芯片）只上报 ACL 连接，不暴露 A2DP/AVRCP Profile，也不产生媒体会话/通知，
     // 但手机音乐经车机蓝牙通道播放时系统媒体流会处于活跃状态；本应用未播放时据此兜底判定手机蓝牙音乐
-    boolean audioFallback = !connected && adapterEnabled && isOtherMusicPlaying(ownPlaying);
-    if (audioFallback) connected = true;
+    boolean otherMusicPlaying = isOtherMusicPlaying(ownPlaying);
+    boolean audioFallback = !explicitBluetoothMedia && adapterEnabled && otherMusicPlaying;
+    if (!connected && audioFallback) connected = true;
     state.putBoolean("connected", connected);
 
     boolean phonePlaying;
     if (hasSession) {
       if (playbackState == null || playbackState.getState() == PlaybackState.STATE_NONE) {
-        phonePlaying = connected && isOtherMusicPlaying(ownPlaying);
+        phonePlaying = connected && otherMusicPlaying;
       } else {
         phonePlaying = connected && sessionPlaying;
       }
     } else {
-      phonePlaying = connected && isOtherMusicPlaying(ownPlaying);
+      phonePlaying = connected && otherMusicPlaying;
     }
 
     String title = "";
@@ -1428,12 +1788,42 @@ public class CarModule extends ReactContextBaseJavaModule {
     String album = "";
     long duration = 0;
     if (metadata != null) {
+      title = safeMetadataString(metadata, MediaMetadata.METADATA_KEY_TITLE);
+      artist = safeMetadataString(metadata, MediaMetadata.METADATA_KEY_ARTIST);
+      album = safeMetadataString(metadata, MediaMetadata.METADATA_KEY_ALBUM);
       try {
-        title = safeString(metadata.getString(MediaMetadata.METADATA_KEY_TITLE));
-        artist = safeString(metadata.getString(MediaMetadata.METADATA_KEY_ARTIST));
-        album = safeString(metadata.getString(MediaMetadata.METADATA_KEY_ALBUM));
         duration = metadata.getLong(MediaMetadata.METADATA_KEY_DURATION);
       } catch (Exception ignored) {
+      }
+    }
+    // 选中的会话没有歌名时，尝试从其它活跃媒体会话（含非播放状态的蓝牙音乐页面）读取元数据
+    if (title.isEmpty()) {
+      List<MediaController> sessions = getPhoneMusicSessions();
+      if (sessions != null) {
+        String ownPackage = reactContext.getPackageName();
+        for (MediaController session : sessions) {
+          if (session == null) continue;
+          try {
+            String pkg = session.getPackageName();
+            if (pkg == null || ownPackage.equals(pkg)) continue;
+            MediaMetadata other = session.getMetadata();
+            String otherTitle = safeMetadataString(other, MediaMetadata.METADATA_KEY_TITLE);
+            if (otherTitle.isEmpty()) continue;
+            title = otherTitle;
+            String otherArtist = safeMetadataString(other, MediaMetadata.METADATA_KEY_ARTIST);
+            String otherAlbum = safeMetadataString(other, MediaMetadata.METADATA_KEY_ALBUM);
+            if (artist.isEmpty()) artist = otherArtist;
+            if (album.isEmpty()) album = otherAlbum;
+            if (duration <= 0) {
+              try {
+                duration = other.getLong(MediaMetadata.METADATA_KEY_DURATION);
+              } catch (Exception ignored) {
+              }
+            }
+            break;
+          } catch (Exception ignored) {
+          }
+        }
       }
     }
     if (meta != null) {
@@ -1482,6 +1872,7 @@ public class CarModule extends ReactContextBaseJavaModule {
     state.putString("notificationPackage", meta != null && meta.packageName != null ? meta.packageName : "");
     state.putBoolean("musicActive", safeIsMusicActive());
     state.putInt("activeMediaCount", countActiveMediaPlaybacks());
+    state.putString("btCandidates", describeBluetoothAppCandidates());
     return state;
   }
 

@@ -8,6 +8,7 @@ import { createStyle, toast } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { useIsPlay } from '@/store/player/hook'
+import { useSettingValue } from '@/store/setting/hook'
 import {
   getBluetoothMusicState,
   isPhoneMusicAccessEnabled,
@@ -16,10 +17,36 @@ import {
   type BluetoothMusicState,
 } from '@/utils/nativeModules/car'
 
+const ANDROID_VERSION_MAP: Record<number, string> = {
+  21: '5.0',
+  22: '5.1',
+  23: '6.0',
+  24: '7.0',
+  25: '7.1',
+  26: '8.0',
+  27: '8.1',
+  28: '9',
+  29: '10',
+  30: '11',
+  31: '12',
+  32: '12L',
+  33: '13',
+  34: '14',
+  35: '15',
+  36: '16',
+}
+
+const formatAndroidVersion = (sdkInt: number) => {
+  const version = ANDROID_VERSION_MAP[sdkInt]
+  return version ? `${version} (API ${sdkInt})` : `API ${sdkInt}`
+}
+
 export default memo(() => {
   const t = useI18n()
   const theme = useTheme()
   const isPlay = useIsPlay()
+  const bluetoothMusicApp = useSettingValue('car.bluetoothMusicApp')
+  const bluetoothMusicActivity = useSettingValue('car.bluetoothMusicActivity')
   const [enabled, setEnabled] = useState(false)
   const [debugState, setDebugState] = useState<BluetoothMusicState | null>(null)
 
@@ -53,14 +80,14 @@ export default memo(() => {
   }, [isPlay])
 
   const handleTestOpen = useCallback(() => {
-    void openBluetoothMusicApp().then((pkg) => {
+    void openBluetoothMusicApp(bluetoothMusicApp, bluetoothMusicActivity).then((pkg) => {
       if (pkg) {
         toast(t('car_phone_music_debug_opened', { pkg }), 'long')
       } else {
         toast(t('car_phone_music_debug_not_found'), 'long')
       }
     })
-  }, [t])
+  }, [t, bluetoothMusicApp, bluetoothMusicActivity])
 
   const yes = t('car_phone_music_debug_yes')
   const no = t('car_phone_music_debug_no')
@@ -113,15 +140,21 @@ export default memo(() => {
                 <Text size={12} color={theme['c-font-label']} style={styles.debugLine}>
                   {t('car_phone_music_debug_line4', {
                     musicActive: debugState.musicActive ? yes : no,
-                    count: debugState.activeMediaCount,
+                    // Android 8 以下没有系统活跃媒体播放器列表接口
+                    count: debugState.sdkInt >= 26 ? debugState.activeMediaCount : '-',
                     phonePlaying: debugState.phonePlaying ? yes : no,
                   })}
                 </Text>
                 <Text size={12} color={theme['c-font-label']} style={styles.debugLine}>
                   {t('car_phone_music_debug_line5', {
-                    sdk: debugState.sdkInt,
+                    sdk: formatAndroidVersion(debugState.sdkInt),
                     bonded: debugState.btBonded,
                     audio: debugState.audioFallback ? yes : no,
+                  })}
+                </Text>
+                <Text size={12} color={theme['c-font-label']} style={styles.debugLine}>
+                  {t('car_phone_music_debug_line6', {
+                    apps: debugState.btCandidates || none,
                   })}
                 </Text>
               </View>

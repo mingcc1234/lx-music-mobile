@@ -1,5 +1,5 @@
 import Lyric, { type Line } from 'lrc-file-parser'
-import musicSdk, { findMusic, searchMusic } from '@/utils/musicSdk'
+import musicSdk, { searchMusic } from '@/utils/musicSdk'
 import { toNewMusicInfo, toOldMusicInfo } from '@/utils'
 import {
   sendPhoneMusicCommand as nativeSendPhoneMusicCommand,
@@ -27,27 +27,45 @@ const parseLyric = (lrc: string, tlrc?: string): Line[] => {
   return lines
 }
 
+const normalizeKey = (value: unknown) => typeof value == 'string' ? value.toLowerCase().replace(/[\s'.,，&"、()（）`~<>|[\]!！-]/g, '') : ''
+
 const fetchPhoneMusicLyric = async(title: string, artist: string, album: string): Promise<PhoneLyricResult | null> => {
   let candidates: any[] = []
   try {
-    candidates = await findMusic({
-      name: title,
-      singer: artist,
-      albumName: album,
-      interval: '',
-      source: '',
-    })
+    const resultList = await searchMusic({ name: title, singer: artist, source: '', limit: 10 })
+    candidates = resultList.flatMap((item: any) => item?.list ?? [])
   } catch {}
-  if (!candidates.length) {
-    try {
-      const resultList = await searchMusic({ name: title, singer: artist, source: '', limit: 5 })
-      candidates = resultList.flatMap((item: any) => item?.list ?? []).slice(0, 8)
-    } catch {}
+  const titleKey = normalizeKey(title)
+  const artistKey = normalizeKey(artist)
+  const albumKey = normalizeKey(album)
+  const seen = new Set<string>()
+  const ranked: Array<{ candidate: any, score: number }> = []
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    const source = typeof candidate.source == 'string' ? candidate.source : ''
+    if (!source) continue
+    const id = `${source}_${candidate.songmid ?? candidate.songId ?? candidate.name ?? ''}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    const nameKey = normalizeKey(candidate.name)
+    const singerKey = normalizeKey(candidate.singer)
+    let score = 0
+    if (nameKey && titleKey) {
+      if (nameKey === titleKey) score += 5
+      else if (nameKey.includes(titleKey) || titleKey.includes(nameKey)) score += 3
+    }
+    if (singerKey && artistKey) {
+      if (singerKey === artistKey) score += 2
+      else if (singerKey.includes(artistKey) || artistKey.includes(singerKey)) score += 1
+    }
+    if (albumKey && normalizeKey(candidate.albumName) === albumKey) score += 1
+    ranked.push({ candidate, score })
   }
+  ranked.sort((first, second) => second.score - first.score)
   const sdkMap = musicSdk as unknown as Record<string, {
     getLyric?: (musicInfo: any) => { promise: Promise<{ lyric?: unknown, tlyric?: unknown }> }
   }>
-  for (const candidate of candidates) {
+  for (const { candidate } of ranked.slice(0, 12)) {
     const source = typeof candidate?.source == 'string' ? candidate.source : ''
     const sdkItem = sdkMap[source]
     if (!source || !sdkItem?.getLyric) continue
@@ -81,7 +99,7 @@ const loadLyric = async(key: string, title: string, artist: string, album: strin
     result = await Promise.race<PhoneLyricResult | null>([
       fetchPhoneMusicLyric(title, artist, album).catch(() => null),
       new Promise<null>((resolve) => {
-        setTimeout(() => { resolve(null) }, 10000)
+        setTimeout(() => { resolve(null) }, 15000)
       }),
     ])
     lyricCache.set(key, result)

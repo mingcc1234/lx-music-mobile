@@ -56,9 +56,21 @@ export interface BluetoothMusicState {
   notificationPackage: string
   musicActive: boolean
   activeMediaCount: number
+  btCandidates: string
 }
 
 export type PhoneMusicCommand = 'play' | 'pause' | 'toggle' | 'next' | 'prev'
+
+export interface InstalledAppInfo {
+  packageName: string
+  label: string
+  activityName: string
+}
+
+export interface AppActivityInfo {
+  name: string
+  label: string
+}
 
 export interface ApkShareServer {
   ip: string
@@ -79,7 +91,9 @@ interface CarNativeModule {
   sendPhoneMusicCommand: (command: PhoneMusicCommand) => Promise<boolean>
   isPhoneMusicAccessEnabled: () => Promise<boolean>
   openPhoneMusicAccessSettings: () => Promise<boolean>
-  openBluetoothMusicApp: () => Promise<string>
+  openBluetoothMusicApp: (preferredPackage: string, preferredActivity: string) => Promise<string>
+  getInstalledApps: () => Promise<InstalledAppInfo[]>
+  getAppActivities: (packageName: string) => Promise<AppActivityInfo[]>
   startApkShare: () => Promise<number>
   stopApkShare: () => Promise<boolean>
   discoverApkShareServers: () => Promise<ApkShareServer[]>
@@ -147,6 +161,7 @@ const createEmptyBluetoothMusicState = (): BluetoothMusicState => ({
   notificationPackage: '',
   musicActive: false,
   activeMediaCount: 0,
+  btCandidates: '',
 })
 
 const parseBluetoothMusicState = (state: Partial<BluetoothMusicState> | null | undefined): BluetoothMusicState => {
@@ -175,6 +190,7 @@ const parseBluetoothMusicState = (state: Partial<BluetoothMusicState> | null | u
     notificationPackage: typeof state?.notificationPackage == 'string' ? state.notificationPackage : '',
     musicActive: !!state?.musicActive,
     activeMediaCount: typeof state?.activeMediaCount == 'number' ? state.activeMediaCount : 0,
+    btCandidates: typeof state?.btCandidates == 'string' ? state.btCandidates : '',
   }
 }
 
@@ -215,13 +231,46 @@ export const openPhoneMusicAccessSettings = async(): Promise<boolean> => {
   }
 }
 
-export const openBluetoothMusicApp = async(): Promise<string> => {
+export const openBluetoothMusicApp = async(preferredPackage = '', preferredActivity = ''): Promise<string> => {
   if (typeof CarModule?.openBluetoothMusicApp != 'function') return ''
   try {
-    const pkg = await CarModule.openBluetoothMusicApp()
+    const pkg = await CarModule.openBluetoothMusicApp(preferredPackage, preferredActivity)
     return typeof pkg == 'string' ? pkg : ''
   } catch {
     return ''
+  }
+}
+
+export const getAppActivities = async(packageName: string): Promise<AppActivityInfo[]> => {
+  if (typeof CarModule?.getAppActivities != 'function') return []
+  try {
+    const list = await CarModule.getAppActivities(packageName)
+    if (!Array.isArray(list)) return []
+    return list
+      .filter(item => item && typeof item.name == 'string' && item.name)
+      .map(item => ({
+        name: item.name,
+        label: typeof item.label == 'string' && item.label ? item.label : item.name,
+      }))
+  } catch {
+    return []
+  }
+}
+
+export const getInstalledApps = async(): Promise<InstalledAppInfo[]> => {
+  if (typeof CarModule?.getInstalledApps != 'function') return []
+  try {
+    const list = await CarModule.getInstalledApps()
+    if (!Array.isArray(list)) return []
+    return list
+      .filter(item => item && typeof item.packageName == 'string' && item.packageName)
+      .map(item => ({
+        packageName: item.packageName,
+        label: typeof item.label == 'string' && item.label ? item.label : item.packageName,
+        activityName: typeof item.activityName == 'string' ? item.activityName : '',
+      }))
+  } catch {
+    return []
   }
 }
 

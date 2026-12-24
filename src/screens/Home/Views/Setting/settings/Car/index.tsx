@@ -6,6 +6,7 @@ import CarLyricMode from './CarLyricMode'
 import IsKeepScreenOn from './IsKeepScreenOn'
 import IsAutoResumeOnBluetooth from './IsAutoResumeOnBluetooth'
 import IsPauseOnBluetoothDisconnect from './IsPauseOnBluetoothDisconnect'
+import CarBluetoothMusicApp from './CarBluetoothMusicApp'
 import CarPhoneMusic from './CarPhoneMusic'
 import IsAutoStart from './IsAutoStart'
 import IsRemoteControl from './IsRemoteControl'
@@ -28,6 +29,7 @@ export default memo(() => {
       <IsKeepScreenOn />
       <IsAutoResumeOnBluetooth />
       <IsPauseOnBluetoothDisconnect />
+      <CarBluetoothMusicApp />
       <CarPhoneMusic />
       <IsAutoStart />
       <IsRemoteControl />

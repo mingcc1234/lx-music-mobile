@@ -104,6 +104,8 @@ const defaultSetting: LX.AppSetting = {
   'car.builtinSources': 'changqing,doubao,feichangdao,fish,flower,grass,helloworld,huanyin,huibq,hyw,jiexiang,juhe,qdy,qingliang,suyin,xinghai,xinglan,yuningxi',
   'car.shareApk': false,
   'car.receiveApk': false,
+  'car.bluetoothMusicApp': '',
+  'car.bluetoothMusicActivity': '',
 
   'tv.ktvMode': false,
   'tv.qrOrder': true,

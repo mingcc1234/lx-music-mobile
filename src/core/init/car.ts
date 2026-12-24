@@ -126,12 +126,14 @@ const checkBluetoothMusicState = async(isConnectCheck = false) => {
     }
     await applyBluetoothMusicState(state.phonePlaying, isConnectCheck)
     if (state.phonePlaying) {
+      // 同一次蓝牙连接期间只自动打开一次车机蓝牙音乐应用，避免暂停后继续播放时反复跳出切回
       if (!bluetoothAppOpenedForPhoneMusic && AppState.currentState == 'active') {
         bluetoothAppOpenedForPhoneMusic = true
-        void nativeOpenBluetoothMusicApp()
+        void nativeOpenBluetoothMusicApp(
+          settingState.setting['car.bluetoothMusicApp'] || '',
+          settingState.setting['car.bluetoothMusicActivity'] || '',
+        )
       }
-    } else {
-      bluetoothAppOpenedForPhoneMusic = false
     }
     wasOwnPlaying = playerState.isPlay
   } catch {} finally {
