@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Animated, AppState, BackHandler, Easing, StyleSheet, View } from 'react-native'
 import Image from '@/components/common/Image'
 import Text from '@/components/common/Text'
-import { Icon } from '@/components/common/Icon'
+import { Icon, IconMaterialCommunityIcons } from '@/components/common/Icon'
 import QrCode from '@/components/common/QrCode'
 import { ProgressPlain } from '@/components/player/Progress'
 import OperationStatus from '@/components/player/OperationStatus'
@@ -414,7 +414,7 @@ export default memo(() => {
         <View style={[styles.container, { paddingTop: statusBarHeight, paddingHorizontal: padding }]}>
           <View style={[styles.header, { height: headerHeight }]}>
             <View style={[styles.badge, { backgroundColor: theme['c-primary-alpha-800'], paddingHorizontal: Math.round(12 * uiScale), paddingVertical: Math.round(6 * uiScale) }]}>
-              <Icon name="music_time" rawSize={Math.round(18 * uiScale)} color={theme['c-primary']} />
+              <IconMaterialCommunityIcons name="microphone" size={Math.round(18 * uiScale)} color={theme['c-primary']} />
               <Text size={16 * uiScale} color={theme['c-primary']} style={{ marginLeft: 6 }}>KTV</Text>
             </View>
             <Text size={hintSize} color={theme['c-font-label']} numberOfLines={1} style={styles.hint}>{t('ktv_remote_hint')}</Text>
@@ -551,7 +551,7 @@ export default memo(() => {
         <View style={[styles.header, { paddingHorizontal: padding, height: headerHeight }]}>
           <View style={styles.headerLeft}>
             <View style={[styles.badge, { backgroundColor: theme['c-primary-alpha-800'], paddingHorizontal: Math.round(12 * uiScale), paddingVertical: Math.round(6 * uiScale) }]}>
-              <Icon name="music_time" rawSize={Math.round(18 * uiScale)} color={theme['c-primary']} />
+              <IconMaterialCommunityIcons name="microphone" size={Math.round(18 * uiScale)} color={theme['c-primary']} />
               <Text size={16 * uiScale} color={theme['c-primary']} style={{ marginLeft: 6 }}>KTV</Text>
             </View>
           </View>
@@ -795,7 +795,7 @@ export default memo(() => {
             />
             <TvButton
               id="ktvInstrumental"
-              icon="music_time"
+              mciIcon={instrumentalActive ? 'account-voice' : 'music-note'}
               label={t(instrumentalActive ? 'car_switch_instrumental_original' : 'car_switch_instrumental')}
               iconSize={Math.round(20 * uiScale)}
               textSize={Math.round(13 * uiScale)}

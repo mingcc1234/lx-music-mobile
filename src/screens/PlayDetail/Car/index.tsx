@@ -3,7 +3,7 @@ import { ActivityIndicator, AppState, StyleSheet, TouchableOpacity, View } from 
 import BackgroundTimer from 'react-native-background-timer'
 import Image from '@/components/common/Image'
 import Text from '@/components/common/Text'
-import { Icon } from '@/components/common/Icon'
+import { Icon, IconMaterialCommunityIcons } from '@/components/common/Icon'
 import Progress, { ProgressPlain } from '@/components/player/Progress'
 import OperationStatus from '@/components/player/OperationStatus'
 import QrCode from '@/components/common/QrCode'
@@ -349,7 +349,7 @@ export default memo(({ componentId }: { componentId: string }) => {
                       opacity: switchingInstrumental ? 0.5 : 1,
                     }]}
                   >
-                    <Icon name="music_time" rawSize={compact ? 16 : 18} color={theme['c-primary-font']} />
+                    <IconMaterialCommunityIcons name={instrumentalActive ? 'account-voice' : 'music-note'} size={compact ? 16 : 18} color={theme['c-primary-font']} />
                     <Text size={compact ? 13 : 15} color={theme['c-primary-font']} style={styles.switchBtnText}>
                       {t(instrumentalActive ? 'car_switch_instrumental_original' : 'car_switch_instrumental')}
                     </Text>
@@ -368,7 +368,7 @@ export default memo(({ componentId }: { componentId: string }) => {
                       backgroundColor: theme['c-primary-alpha-900'],
                     }]}
                   >
-                    <Icon name="music_time" rawSize={compact ? 16 : 18} color={theme['c-primary-font']} />
+                    <IconMaterialCommunityIcons name="microphone" size={compact ? 16 : 18} color={theme['c-primary-font']} />
                     <Text size={compact ? 13 : 15} color={theme['c-primary-font']} style={styles.switchBtnText}>{t('ktv_enter')}</Text>
                   </TouchableOpacity>
                 </View>

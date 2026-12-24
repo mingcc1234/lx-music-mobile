@@ -16,6 +16,11 @@
 -keep class org.jaudiotagger.tag.** { *; }
 
 
+# Shizuku：保留类名与私有 newProcess 方法，供反射执行 shell 命令
+-keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
+
+
 -keep public class com.dylanvann.fastimage.* {*;}
 -keep public class com.dylanvann.fastimage.** {*;}
 -keep public class * implements com.bumptech.glide.module.GlideModule

@@ -13,8 +13,22 @@ export interface CarInfo {
   a2dpConnected: boolean
 }
 
-export type HotspotEnableResult = 'enabled' | 'already_enabled' | 'disabled' | 'noop' | 'need_permission' | 'manual' | 'failed'
+export type HotspotEnableResult =
+  | 'enabled'
+  | 'already_enabled'
+  | 'disabled'
+  | 'noop'
+  | 'need_permission'
+  | 'manual'
+  | 'failed'
+  | 'shizuku_not_installed'
+  | 'shizuku_not_running'
+  | 'shizuku_need_permission'
+  | 'shizuku_not_supported'
 export type HotspotSettingsPage = 'write_settings' | 'hotspot_settings' | 'failed'
+export type ShizukuStatus = 'authorized' | 'shizuku_need_permission' | 'shizuku_not_installed' | 'shizuku_not_running' | 'shizuku_not_supported'
+export type ShizukuInstallResult = 'installer_opened' | 'already_installed' | 'failed'
+export type ShizukuStartResult = 'started' | 'launched' | 'not_installed' | 'failed'
 
 export interface BluetoothMusicState {
   connected: boolean
@@ -76,6 +90,10 @@ interface CarNativeModule {
   setAutoStart: (enabled: boolean) => Promise<boolean>
   setHotspotEnabled: (enabled: boolean) => Promise<HotspotEnableResult>
   openHotspotSettings: (requestWriteSettings: boolean) => Promise<HotspotSettingsPage>
+  getShizukuStatus: () => Promise<ShizukuStatus>
+  requestShizukuPermission: () => Promise<boolean>
+  installBundledShizuku: () => Promise<ShizukuInstallResult>
+  tryStartShizuku: () => Promise<ShizukuStartResult>
   startRemoteControl: (port: number) => Promise<number>
   stopRemoteControl: () => Promise<boolean>
   getLocalIpAddress: () => Promise<string | null>
@@ -318,6 +336,42 @@ export const openHotspotSettings = async(requestWriteSettings: boolean): Promise
   try {
     const page = await CarModule.openHotspotSettings(requestWriteSettings)
     return page || 'failed'
+  } catch {
+    return 'failed'
+  }
+}
+
+export const getShizukuStatus = async(): Promise<ShizukuStatus> => {
+  if (typeof CarModule?.getShizukuStatus != 'function') return 'shizuku_not_supported'
+  try {
+    return await CarModule.getShizukuStatus() || 'shizuku_not_supported'
+  } catch {
+    return 'shizuku_not_supported'
+  }
+}
+
+export const requestShizukuPermission = async(): Promise<boolean> => {
+  if (typeof CarModule?.requestShizukuPermission != 'function') return false
+  try {
+    return !!(await CarModule.requestShizukuPermission())
+  } catch {
+    return false
+  }
+}
+
+export const installBundledShizuku = async(): Promise<ShizukuInstallResult> => {
+  if (typeof CarModule?.installBundledShizuku != 'function') return 'failed'
+  try {
+    return await CarModule.installBundledShizuku() || 'failed'
+  } catch {
+    return 'failed'
+  }
+}
+
+export const tryStartShizuku = async(): Promise<ShizukuStartResult> => {
+  if (typeof CarModule?.tryStartShizuku != 'function') return 'failed'
+  try {
+    return await CarModule.tryStartShizuku() || 'failed'
   } catch {
     return 'failed'
   }

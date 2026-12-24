@@ -35,7 +35,7 @@ const InstrumentalBtn = () => {
       setSwitching(false)
     })
   }
-  return <Btn icon="music_time" color={active ? theme['c-primary'] : undefined} onPress={handlePress} />
+  return <Btn mciIcon={active ? 'account-voice' : 'music-note'} color={active ? theme['c-primary'] : undefined} onPress={handlePress} />
 }
 
 const KtvBtn = () => {
@@ -44,7 +44,7 @@ const KtvBtn = () => {
     updateSetting({ 'tv.ktvMode': true })
     toast(global.i18n.t('ktv_mode_on_tip'), 'short')
   }
-  return <Btn icon="music_time" color={theme['c-primary']} onPress={handlePress} />
+  return <Btn mciIcon="microphone" color={theme['c-primary']} onPress={handlePress} />
 }
 
 export default () => {

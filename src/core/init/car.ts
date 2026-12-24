@@ -1,11 +1,13 @@
 import {
   getBluetoothMusicState,
+  installBundledShizuku,
   onA2dpStateChanged,
   onApkReceived,
   onPhoneMusicStateChanged,
   onRemoteCommand,
   openBluetoothMusicApp as nativeOpenBluetoothMusicApp,
   openHotspotSettings,
+  requestShizukuPermission,
   setAutoStart,
   setHotspotEnabled,
   speak,
@@ -15,7 +17,9 @@ import {
   stopApkReceive,
   stopApkShare,
   stopRemoteControl,
+  tryStartShizuku,
 } from '@/utils/nativeModules/car'
+import type { HotspotEnableResult } from '@/utils/nativeModules/car'
 import { isCarModeActive } from '@/core/car'
 import {
   isPhoneMusicActive,
@@ -230,6 +234,17 @@ let autoHotspotActive = false
 let hotspotRetryOnResume = false
 // 避免系统不支持自动开启热点时反复跳转系统热点设置页
 let hotspotSettingsOpened = false
+// 本次会话内已自动调起 Shizuku 安装/启动，避免返回应用时反复跳转
+let shizukuInstallPrompted = false
+let shizukuStartPrompted = false
+
+const enableHotspotWithPermission = async(): Promise<HotspotEnableResult> => {
+  let result = await setHotspotEnabled(true)
+  if (result == 'shizuku_need_permission') {
+    if (await requestShizukuPermission()) result = await setHotspotEnabled(true)
+  }
+  return result
+}
 
 const syncAutoHotspot = async(force = false) => {
   const autoHotspot = settingState.setting['car.remoteControl'] && settingState.setting['car.autoHotspot']
@@ -238,10 +253,12 @@ const syncAutoHotspot = async(force = false) => {
   if (!force) hotspotSettingsOpened = false
   if (!autoHotspot) {
     hotspotRetryOnResume = false
+    shizukuInstallPrompted = false
+    shizukuStartPrompted = false
     await setHotspotEnabled(false)
     return
   }
-  const result = await setHotspotEnabled(true)
+  let result = await enableHotspotWithPermission()
   if (result == 'enabled' || result == 'already_enabled') return
   if (result == 'need_permission') {
     const page = await openHotspotSettings(true)
@@ -251,7 +268,41 @@ const syncAutoHotspot = async(force = false) => {
       return
     }
   }
-  toast(global.i18n.t('car_hotspot_open_failed'), 'long')
+  if (result == 'shizuku_not_installed' && !shizukuInstallPrompted) {
+    shizukuInstallPrompted = true
+    const installResult = await installBundledShizuku()
+    if (installResult == 'installer_opened' || installResult == 'already_installed') {
+      hotspotRetryOnResume = true
+      toast(global.i18n.t('car_hotspot_shizuku_installing'), 'long')
+      return
+    }
+  }
+  if (result == 'shizuku_not_running' && !shizukuStartPrompted) {
+    shizukuStartPrompted = true
+    const startResult = await tryStartShizuku()
+    if (startResult == 'started') {
+      result = await enableHotspotWithPermission()
+      if (result == 'enabled' || result == 'already_enabled') return
+    } else {
+      hotspotRetryOnResume = true
+      toast(global.i18n.t('car_hotspot_shizuku_start_guide'), 'long')
+      return
+    }
+  }
+  switch (result) {
+    case 'shizuku_not_installed':
+    case 'shizuku_not_supported':
+      toast(global.i18n.t('car_hotspot_shizuku_not_installed'), 'long')
+      break
+    case 'shizuku_not_running':
+      toast(global.i18n.t('car_hotspot_shizuku_not_running'), 'long')
+      break
+    case 'shizuku_need_permission':
+      toast(global.i18n.t('car_hotspot_shizuku_permission_denied'), 'long')
+      break
+    default:
+      toast(global.i18n.t('car_hotspot_open_failed'), 'long')
+  }
   if (!hotspotSettingsOpened) {
     hotspotSettingsOpened = true
     void openHotspotSettings(false)

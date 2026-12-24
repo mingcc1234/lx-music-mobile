@@ -37,6 +37,8 @@ import android.speech.tts.TextToSpeech;
 import android.util.DisplayMetrics;
 import android.view.KeyEvent;
 
+import androidx.core.content.FileProvider;
+
 import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
@@ -73,6 +75,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -85,6 +88,7 @@ import java.util.concurrent.TimeUnit;
 
 public class CarModule extends ReactContextBaseJavaModule {
   private static final String CAR_PREFS = "car_prefs";
+  private static final String SHIZUKU_APK_ASSET = "shizuku/shizuku-v13.6.0.apk";
   private static final String KEY_AUTO_START = "autoStart";
   private static final String KEY_HOTSPOT_OWNED = "hotspotOwned";
   private static final String KEY_PENDING_BOOT_LAUNCH = "pendingBootLaunch";
@@ -1524,8 +1528,11 @@ public class CarModule extends ReactContextBaseJavaModule {
   /**
    * 自动开关本机 WiFi 热点（供手机连接车机遥控使用）。
    * 优先通过反射调用旧版 WifiManager#setWifiApEnabled（Android 9 及以下 / 部分定制 ROM 可用），
-   * 失败时在 Android 11+ 尝试 TetheringManager#startTethering，低版本反射调用 ConnectivityManager#startTethering。
-   * 返回结果：enabled / already_enabled / disabled / noop / need_permission（需授予「修改系统设置」权限）/ manual（需手动开启）/ failed。
+   * 其次通过 Shizuku 执行 cmd wifi start-softap，再在 Android 11+ 尝试 TetheringManager#startTethering，
+   * 低版本反射调用 ConnectivityManager#startTethering。
+   * 返回结果：enabled / already_enabled / disabled / noop / need_permission（需授予「修改系统设置」权限）/
+   * manual（需手动开启）/ failed / shizuku_not_installed / shizuku_not_running / shizuku_need_permission /
+   * shizuku_not_supported。
    * 仅关闭由本应用开启的热点，避免影响用户自己打开的热点。
    */
   @ReactMethod
@@ -1593,6 +1600,205 @@ public class CarModule extends ReactContextBaseJavaModule {
       promise.resolve("failed");
     } catch (Exception e) {
       promise.resolve("failed");
+    }
+  }
+
+  /**
+   * 获取 Shizuku 状态：authorized / shizuku_need_permission / shizuku_not_installed /
+   * shizuku_not_running / shizuku_not_supported
+   */
+  @ReactMethod
+  public void getShizukuStatus(Promise promise) {
+    promise.resolve(getShizukuStatusInternal());
+  }
+
+  /**
+   * 申请 Shizuku 权限，返回是否已授权
+   */
+  @ReactMethod
+  public void requestShizukuPermission(Promise promise) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+      promise.resolve(false);
+      return;
+    }
+    try {
+      ShizukuHotspot.requestPermission(promise);
+    } catch (Throwable e) {
+      promise.resolve(false);
+    }
+  }
+
+  /**
+   * 安装内置的 Shizuku APK（未安装时自动调起系统安装界面）
+   * 返回 installer_opened / already_installed / failed
+   */
+  @ReactMethod
+  public void installBundledShizuku(Promise promise) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+      promise.resolve("failed");
+      return;
+    }
+    try {
+      if (ShizukuHotspot.isInstalled(reactContext)) {
+        promise.resolve("already_installed");
+        return;
+      }
+      File cacheDir = new File(reactContext.getCacheDir(), "shizuku");
+      if (!cacheDir.exists() && !cacheDir.mkdirs()) {
+        promise.resolve("failed");
+        return;
+      }
+      File apkFile = new File(cacheDir, "shizuku.apk");
+      copyAssetToFile(SHIZUKU_APK_ASSET, apkFile);
+      Uri contentUri = FileProvider.getUriForFile(reactContext, reactContext.getPackageName() + ".provider", apkFile);
+      Intent installIntent = new Intent(Intent.ACTION_INSTALL_PACKAGE);
+      installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      installIntent.setData(contentUri);
+      installIntent.putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, reactContext.getPackageName());
+      reactContext.startActivity(installIntent);
+      promise.resolve("installer_opened");
+    } catch (Throwable e) {
+      promise.resolve("failed");
+    }
+  }
+
+  /**
+   * 尝试自动启动 Shizuku：已 root 时通过 su 执行 Shizuku 自带启动程序；
+   * 无 root 时普通应用无法直接拉起 Shizuku 服务，改为打开 Shizuku 应用界面。
+   * 返回 started / launched / not_installed / failed
+   */
+  @ReactMethod
+  public void tryStartShizuku(Promise promise) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+      promise.resolve("failed");
+      return;
+    }
+    try {
+      if (!ShizukuHotspot.isInstalled(reactContext)) {
+        promise.resolve("not_installed");
+        return;
+      }
+      if (ShizukuHotspot.isRunning()) {
+        promise.resolve("started");
+        return;
+      }
+      if (startShizukuWithRoot() && waitForShizukuBinder(2000)) {
+        promise.resolve("started");
+        return;
+      }
+      boolean opened = openShizukuApp();
+      if (waitForShizukuBinder(800)) {
+        promise.resolve("started");
+        return;
+      }
+      promise.resolve(opened ? "launched" : "failed");
+    } catch (Throwable e) {
+      promise.resolve("failed");
+    }
+  }
+
+  private void copyAssetToFile(String assetPath, File targetFile) throws Exception {
+    InputStream in = null;
+    OutputStream out = null;
+    try {
+      in = reactContext.getAssets().open(assetPath);
+      out = new FileOutputStream(targetFile);
+      byte[] buffer = new byte[8192];
+      int len;
+      while ((len = in.read(buffer)) != -1) out.write(buffer, 0, len);
+      out.flush();
+    } finally {
+      if (in != null) {
+        try {
+          in.close();
+        } catch (Exception ignored) {
+        }
+      }
+      if (out != null) {
+        try {
+          out.close();
+        } catch (Exception ignored) {
+        }
+      }
+    }
+  }
+
+  /**
+   * 已 root 设备通过 su 执行 Shizuku 自带启动程序，普通设备会快速失败
+   */
+  private boolean startShizukuWithRoot() {
+    try {
+      PackageInfo info = reactContext.getPackageManager().getPackageInfo(ShizukuHotspot.PACKAGE_NAME, 0);
+      String nativeLibraryDir = info.applicationInfo.nativeLibraryDir;
+      String sourceDir = info.applicationInfo.sourceDir;
+      if (nativeLibraryDir == null || sourceDir == null) return false;
+      File starter = new File(nativeLibraryDir, "libshizuku.so");
+      if (!starter.exists()) return false;
+      String command = shellQuote(starter.getAbsolutePath()) + " --apk=" + shellQuote(sourceDir);
+      Process process = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
+      long deadline = SystemClock.elapsedRealtime() + 2000;
+      while (true) {
+        try {
+          return process.exitValue() == 0;
+        } catch (IllegalThreadStateException e) {
+          if (SystemClock.elapsedRealtime() >= deadline) {
+            try {
+              process.destroy();
+            } catch (Exception ignored) {
+            }
+            return false;
+          }
+          try {
+            Thread.sleep(50);
+          } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            try {
+              process.destroy();
+            } catch (Exception ignored) {
+            }
+            return false;
+          }
+        }
+      }
+    } catch (Throwable e) {
+      return false;
+    }
+  }
+
+  private boolean openShizukuApp() {
+    try {
+      Intent intent = reactContext.getPackageManager().getLaunchIntentForPackage(ShizukuHotspot.PACKAGE_NAME);
+      if (intent == null) return false;
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      reactContext.startActivity(intent);
+      return true;
+    } catch (Throwable e) {
+      return false;
+    }
+  }
+
+  private boolean waitForShizukuBinder(long timeoutMs) {
+    long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+    while (true) {
+      if (ShizukuHotspot.isRunning()) return true;
+      if (SystemClock.elapsedRealtime() >= deadline) return false;
+      try {
+        Thread.sleep(100);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return ShizukuHotspot.isRunning();
+      }
+    }
+  }
+
+  private String getShizukuStatusInternal() {
+    // Shizuku 依赖最低 API 24
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return "shizuku_not_supported";
+    try {
+      return ShizukuHotspot.getStatus(reactContext);
+    } catch (Throwable e) {
+      return "shizuku_not_running";
     }
   }
 
@@ -1858,15 +2064,56 @@ public class CarModule extends ReactContextBaseJavaModule {
       } catch (Exception ignored) {
       }
     }
-    // 方案二：Android 11+ 公开接口 TetheringManager（系统要求系统签名权限或「修改系统设置」特殊权限）
+    // 方案二：通过 Shizuku 以 ADB shell 权限执行 cmd wifi start-softap
+    String shizukuResult = enableHotspotWithShizuku();
+    if ("enabled".equals(shizukuResult)) return "enabled";
+    boolean shizukuBlocked = shizukuResult.startsWith("shizuku_") && !"shizuku_not_supported".equals(shizukuResult);
+    // 方案三：Android 11+ 公开接口 TetheringManager（系统要求系统签名权限或「修改系统设置」特殊权限）
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       String result = startTetheringManager();
       if ("enabled".equals(result)) return "enabled";
-      if ("permission".equals(result)) return canWriteSystemSettings() ? "manual" : "need_permission";
+      if ("permission".equals(result) && !canWriteSystemSettings()) return "need_permission";
+      if (shizukuBlocked) return shizukuResult;
       return "manual";
     }
-    // 方案三：Android 10 及以下反射调用 ConnectivityManager#startTethering（一般需系统签名权限）
-    return "enabled".equals(startTethering()) ? "enabled" : "manual";
+    // 方案四：Android 10 及以下反射调用 ConnectivityManager#startTethering（一般需系统签名权限）
+    if ("enabled".equals(startTethering())) return "enabled";
+    if (shizukuBlocked) return shizukuResult;
+    return "manual";
+  }
+
+  /**
+   * 通过 Shizuku 执行 cmd wifi start-softap 开启热点，热点名称与密码沿用系统已保存的热点配置
+   * 返回 enabled / failed / shizuku_* 状态
+   */
+  private String enableHotspotWithShizuku() {
+    String status = getShizukuStatusInternal();
+    if (!"authorized".equals(status)) return status;
+    WifiManager wifiManager = getWifiManager();
+    WifiConfiguration config = wifiManager != null ? getHotspotConfig(wifiManager) : null;
+    String ssid = normalizeHotspotConfigValue(config != null ? config.SSID : null);
+    if (ssid == null || ssid.isEmpty()) ssid = "LX-Music-Car";
+    String password = normalizeHotspotConfigValue(config != null ? config.preSharedKey : null);
+    boolean hasPassword = password != null && !password.isEmpty() && !"*".equals(password);
+    List<String> commands = new ArrayList<>();
+    if (hasPassword) {
+      // Android 12+：start-softap <ssid> <security> <passphrase>
+      commands.add("cmd wifi start-softap " + shellQuote(ssid) + " wpa2 " + shellQuote(password));
+      // Android 11 及部分定制系统：start-softap <ssid> <passphrase>
+      commands.add("cmd wifi start-softap " + shellQuote(ssid) + " " + shellQuote(password));
+    } else {
+      commands.add("cmd wifi start-softap " + shellQuote(ssid) + " open " + shellQuote(""));
+      commands.add("cmd wifi start-softap " + shellQuote(ssid) + " " + shellQuote(""));
+    }
+    for (String command : commands) {
+      ShizukuHotspot.CommandResult result = ShizukuHotspot.runCommand(command);
+      if (isShizukuCommandSucceeded(result)) {
+        waitForHotspotEnabled(3000);
+        return "enabled";
+      }
+      if (waitForHotspotEnabled(500)) return "enabled";
+    }
+    return isHotspotEnabled() ? "enabled" : "failed";
   }
 
   private boolean disableHotspot() {
@@ -1880,6 +2127,8 @@ public class CarModule extends ReactContextBaseJavaModule {
       } catch (Exception ignored) {
       }
     }
+    // 通过 Shizuku 执行 cmd wifi stop-softap
+    if (disableHotspotWithShizuku()) return true;
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       try {
         Object tetheringManager = reactContext.getSystemService(Context.TETHERING_SERVICE);
@@ -1892,6 +2141,67 @@ public class CarModule extends ReactContextBaseJavaModule {
       }
     }
     return stopTethering();
+  }
+
+  private boolean disableHotspotWithShizuku() {
+    if (!"authorized".equals(getShizukuStatusInternal())) return false;
+    ShizukuHotspot.runCommand("cmd wifi stop-softap");
+    long deadline = SystemClock.elapsedRealtime() + 2000;
+    while (true) {
+      if (!isHotspotEnabled()) return true;
+      if (SystemClock.elapsedRealtime() >= deadline) return false;
+      try {
+        Thread.sleep(150);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return !isHotspotEnabled();
+      }
+    }
+  }
+
+  private boolean waitForHotspotEnabled(long timeoutMs) {
+    long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+    while (true) {
+      if (isHotspotEnabled()) return true;
+      if (SystemClock.elapsedRealtime() >= deadline) return false;
+      try {
+        Thread.sleep(150);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return isHotspotEnabled();
+      }
+    }
+  }
+
+  private boolean isShizukuCommandSucceeded(ShizukuHotspot.CommandResult result) {
+    if (result == null || result.exitCode != 0) return false;
+    String output = result.output == null ? "" : result.output.toLowerCase(Locale.US);
+    return !output.contains("false") &&
+      !output.contains("unknown") &&
+      !output.contains("exception") &&
+      !output.contains("permission") &&
+      !output.contains("denied") &&
+      !output.contains("not allowed") &&
+      !output.contains("usage") &&
+      !output.contains("failed") &&
+      !output.contains("error") &&
+      !output.contains("not found") &&
+      !output.contains("can't find") &&
+      !output.contains("cannot");
+  }
+
+  private static String normalizeHotspotConfigValue(String value) {
+    if (value == null) return null;
+    String result = value.trim();
+    if (result.length() >= 2 && result.startsWith("\"") && result.endsWith("\"")) {
+      result = result.substring(1, result.length() - 1);
+    }
+    return result;
+  }
+
+  private static String shellQuote(String value) {
+    if (value == null) return "''";
+    return "'" + value.replace("'", "'\\''") + "'";
   }
 
   private int getTetheringWifiType() {

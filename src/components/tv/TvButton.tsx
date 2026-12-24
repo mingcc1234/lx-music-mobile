@@ -8,13 +8,14 @@ import {
 } from 'react-native'
 import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
-import { Icon } from '@/components/common/Icon'
+import { Icon, IconMaterialCommunityIcons } from '@/components/common/Icon'
 import { useTvFocus } from './TvFocusScope'
 
 interface Props {
   id: string
   onPress: () => void
   icon?: string
+  mciIcon?: string
   label?: string
   children?: React.ReactNode
   style?: StyleProp<ViewStyle>
@@ -32,6 +33,7 @@ export default memo(({
   id,
   onPress,
   icon,
+  mciIcon,
   label,
   children,
   style,
@@ -78,13 +80,14 @@ export default memo(({
           children ?? (
             <>
               {icon ? <Icon name={icon} rawSize={iconSize} color={foregroundColor} /> : null}
+              {mciIcon ? <IconMaterialCommunityIcons name={mciIcon} size={iconSize} color={foregroundColor} /> : null}
               {
                 label
                   ? (
                       <Text
                         size={textSize}
                         color={foregroundColor}
-                        style={icon ? styles.label : undefined}
+                        style={icon != null || mciIcon != null ? styles.label : undefined}
                         numberOfLines={1}
                       >{label}</Text>
                     )
