@@ -110,7 +110,6 @@ const defaultSetting: LX.AppSetting = {
   'tv.ktvOneSong': false,
   'tv.ktvShowTime': true,
   'tv.ktvLyricMode': 'full',
-  'tv.ktvAutoInstrumental': false,
   'tv.ktvSoundEffect': false,
 }
 

@@ -26,6 +26,7 @@ export interface ListMenuProps {
   onImport: (listInfo: LX.List.MyListInfo, index: number) => void
   onExport: (listInfo: LX.List.MyListInfo, index: number) => void
   onCopyNames: (listInfo: LX.List.MyListInfo) => void
+  onImportCopyNames: (listInfo: LX.List.MyListInfo) => void
   onSync: (listInfo: LX.List.UserListInfo) => void
   onSelectLocalFile: (listInfo: LX.List.MyListInfo, index: number) => void
   onRemove: (listInfo: LX.List.UserListInfo) => void
@@ -46,6 +47,7 @@ export default forwardRef<ListMenuType, ListMenuProps>(({
   onImport,
   onExport,
   onCopyNames,
+  onImportCopyNames,
   onSync,
   onSelectLocalFile,
   onRemove,
@@ -98,6 +100,7 @@ export default forwardRef<ListMenuType, ListMenuProps>(({
       { action: 'import', label: t('list_import') },
       { action: 'export', label: t('list_export') },
       { action: 'copyNames', label: t('list_copy_names') },
+      { action: 'importCopyNames', label: t('list_import_copy_names') },
       // { action: 'changePosition', label: t('change_position') },
       { action: 'remove', disabled: !remove, label: t('list_remove') },
     ])
@@ -126,6 +129,9 @@ export default forwardRef<ListMenuType, ListMenuProps>(({
         break
       case 'copyNames':
         onCopyNames(selectInfo.listInfo)
+        break
+      case 'importCopyNames':
+        onImportCopyNames(selectInfo.listInfo)
         break
       case 'sync':
         onSync(selectInfo.listInfo as LX.List.UserListInfo)

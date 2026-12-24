@@ -22,9 +22,19 @@ export interface KtvRequestPayload {
   params: Record<string, string>
 }
 
+export interface UrlProbeResult {
+  status: number
+  statusMessage?: string
+  contentType: string
+  contentLength: number
+  headers?: Record<string, string>
+  url?: string
+}
+
 interface TvNativeModule {
   getTvInfo: () => Promise<TvInfo>
   setRemoteKeyEnabled: (enabled: boolean) => Promise<boolean>
+  probeUrl: (url: string, method: string, headers: Record<string, string>, timeoutMs: number) => Promise<UrlProbeResult>
   startKtvServer: (port: number) => Promise<number>
   stopKtvServer: () => Promise<boolean>
   respondKtvRequest: (requestId: string, responseJson: string) => void
@@ -48,6 +58,31 @@ export const setRemoteKeyEnabled = async(enabled: boolean): Promise<void> => {
   try {
     await TvNative.setRemoteKeyEnabled(enabled)
   } catch {}
+}
+
+export const probeMusicUrl = async(url: string, userAgent: string, timeoutMs: number): Promise<UrlProbeResult | null> => {
+  return await fetchUrlHeaders(url, 'GET', {
+    'User-Agent': userAgent,
+    Range: 'bytes=0-1',
+  }, timeoutMs)
+}
+
+/**
+ * 通过原生层只获取响应头（HEAD 或带 Range 的 GET），不读取响应体，
+ * 避免 RN fetch 把整个音频文件缓冲进 BlobModule 导致 OOM
+ */
+export const fetchUrlHeaders = async(
+  url: string,
+  method: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<UrlProbeResult | null> => {
+  if (typeof TvNative?.probeUrl != 'function') return null
+  try {
+    return await TvNative.probeUrl(url, method, headers, timeoutMs)
+  } catch {
+    return null
+  }
 }
 
 export const startKtvServer = async(port: number): Promise<boolean> => {

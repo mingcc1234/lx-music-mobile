@@ -11,6 +11,8 @@ import android.widget.EditText;
 
 import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.Promise;
+import com.facebook.react.bridge.ReadableMap;
+import com.facebook.react.bridge.ReadableMapKeySetIterator;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContext;
 import com.facebook.react.bridge.ReactContextBaseJavaModule;
@@ -21,11 +23,14 @@ import com.facebook.react.modules.core.DeviceEventManagerModule;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URL;
 import java.net.URLDecoder;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -50,6 +55,8 @@ public class TvModule extends ReactContextBaseJavaModule {
   private final ReactApplicationContext reactContext;
   private volatile String ktvHtmlCache = null;
   private volatile String remoteHtmlCache = null;
+  private volatile String commonJsCache = null;
+  private volatile String commonCssCache = null;
 
   private ServerSocket ktvServerSocket = null;
   private Thread ktvServerThread = null;
@@ -111,6 +118,113 @@ public class TvModule extends ReactContextBaseJavaModule {
   public void setRemoteKeyEnabled(boolean enabled, Promise promise) {
     remoteKeyEnabled = enabled;
     promise.resolve(true);
+  }
+
+  /**
+   * 轻量探测请求：支持 HEAD 或带 Range 的 GET，只获取响应头后立即断开，不读取响应体，
+   * 避免部分服务器忽略 Range/HEAD 返回整个音频文件导致内存溢出
+   */
+  @ReactMethod
+  public void probeUrl(final String url, final String method, final ReadableMap headers, final int timeoutMs, final Promise promise) {
+    new Thread(new Runnable() {
+      @Override
+      public void run() {
+        HttpURLConnection connection = null;
+        try {
+          String currentUrl = url;
+          int status = 0;
+          String statusMessage = "";
+          boolean isHead = method != null && method.equalsIgnoreCase("HEAD");
+          for (int i = 0; i < 5; i++) {
+            URL target = new URL(currentUrl);
+            connection = (HttpURLConnection) target.openConnection();
+            connection.setRequestMethod(isHead ? "HEAD" : "GET");
+            connection.setConnectTimeout(timeoutMs);
+            connection.setReadTimeout(timeoutMs);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("Accept", "*/*");
+            if (headers != null) {
+              ReadableMapKeySetIterator iterator = headers.keySetIterator();
+              while (iterator.hasNextKey()) {
+                String key = iterator.nextKey();
+                try {
+                  String value = headers.getString(key);
+                  if (value != null) connection.setRequestProperty(key, value);
+                } catch (Exception ignored) {
+                }
+              }
+            }
+            status = connection.getResponseCode();
+            statusMessage = connection.getResponseMessage();
+            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+              String location = connection.getHeaderField("Location");
+              connection.disconnect();
+              connection = null;
+              if (location == null || location.isEmpty()) break;
+              currentUrl = new URL(target, location).toString();
+              continue;
+            }
+            break;
+          }
+          if (connection == null) throw new Exception("redirect failed");
+          WritableMap responseHeaders = Arguments.createMap();
+          Map<String, List<String>> headerFields = connection.getHeaderFields();
+          if (headerFields != null) {
+            for (Map.Entry<String, List<String>> entry : headerFields.entrySet()) {
+              String key = entry.getKey();
+              if (key == null) continue;
+              List<String> values = entry.getValue();
+              StringBuilder valueBuilder = new StringBuilder();
+              if (values != null) {
+                for (int i = 0; i < values.size(); i++) {
+                  if (i > 0) valueBuilder.append(", ");
+                  valueBuilder.append(values.get(i));
+                }
+              }
+              responseHeaders.putString(key.toLowerCase(), valueBuilder.toString());
+            }
+          }
+          String contentType = connection.getContentType();
+          long contentLength = -1;
+          String contentRange = connection.getHeaderField("Content-Range");
+          if (contentRange != null) {
+            int slash = contentRange.lastIndexOf('/');
+            if (slash >= 0) {
+              try {
+                contentLength = Long.parseLong(contentRange.substring(slash + 1).trim());
+              } catch (Exception ignored) {
+              }
+            }
+          }
+          if (contentLength <= 0 && status == 200) {
+            String lengthHeader = connection.getHeaderField("Content-Length");
+            if (lengthHeader != null) {
+              try {
+                contentLength = Long.parseLong(lengthHeader.trim());
+              } catch (Exception ignored) {
+              }
+            }
+          }
+          WritableMap result = Arguments.createMap();
+          result.putInt("status", status);
+          result.putString("statusMessage", statusMessage == null ? "" : statusMessage);
+          result.putString("contentType", contentType == null ? "" : contentType);
+          result.putDouble("contentLength", contentLength > 0 ? (double) contentLength : -1);
+          result.putMap("headers", responseHeaders);
+          result.putString("url", currentUrl);
+          promise.resolve(result);
+        } catch (Exception e) {
+          WritableMap result = Arguments.createMap();
+          result.putInt("status", 0);
+          result.putString("statusMessage", "");
+          result.putString("contentType", "");
+          result.putDouble("contentLength", -1);
+          promise.resolve(result);
+        } finally {
+          if (connection != null) connection.disconnect();
+        }
+      }
+    }).start();
   }
 
   /**
@@ -346,6 +460,16 @@ public class TvModule extends ReactContextBaseJavaModule {
         writeResponse(out, 200, "OK", "text/html; charset=utf-8", bytes);
         return;
       }
+      if ("/ktv/common.js".equals(path)) {
+        byte[] bytes = buildKtvAsset("ktv/common.js", true).getBytes("UTF-8");
+        writeResponse(out, 200, "OK", "application/javascript; charset=utf-8", bytes);
+        return;
+      }
+      if ("/ktv/common.css".equals(path)) {
+        byte[] bytes = buildKtvAsset("ktv/common.css", false).getBytes("UTF-8");
+        writeResponse(out, 200, "OK", "text/css; charset=utf-8", bytes);
+        return;
+      }
 
       String result;
       if ("/api/state".equals(path)) {
@@ -420,6 +544,42 @@ public class TvModule extends ReactContextBaseJavaModule {
         result = requestJs("remoteFavorite", params);
       } else if ("/api/remote/favorites".equals(path)) {
         result = requestJs("remoteFavorites", new HashMap<>());
+      } else if ("/api/remote/fav-folders".equals(path)) {
+        HashMap<String, String> params = new HashMap<>();
+        params.put("id", queryParams.containsKey("id") ? queryParams.get("id") : "");
+        result = requestJs("remoteFavFolders", params);
+      } else if ("/api/remote/list-add".equals(path)) {
+        HashMap<String, String> params = new HashMap<>();
+        params.put("body", body);
+        result = requestJs("remoteListAdd", params);
+      } else if ("/api/remote/list-create".equals(path)) {
+        HashMap<String, String> params = new HashMap<>();
+        params.put("body", body);
+        result = requestJs("remoteListCreate", params);
+      } else if ("/api/remote/list-import-names".equals(path)) {
+        HashMap<String, String> params = new HashMap<>();
+        params.put("body", body);
+        result = requestJs("remoteListImportNames", params);
+      } else if ("/api/remote/import-names/start".equals(path)) {
+        HashMap<String, String> params = new HashMap<>();
+        params.put("body", body);
+        result = requestJs("remoteImportNamesStart", params);
+      } else if ("/api/remote/import-names/status".equals(path)) {
+        HashMap<String, String> params = new HashMap<>();
+        params.put("jobId", queryParams.containsKey("jobId") ? queryParams.get("jobId") : "");
+        result = requestJs("remoteImportNamesStatus", params);
+      } else if ("/api/remote/import-names/cancel".equals(path)) {
+        HashMap<String, String> params = new HashMap<>();
+        params.put("body", body);
+        result = requestJs("remoteImportNamesCancel", params);
+      } else if ("/api/remote/list-rename".equals(path)) {
+        HashMap<String, String> params = new HashMap<>();
+        params.put("body", body);
+        result = requestJs("remoteListRename", params);
+      } else if ("/api/remote/list-delete".equals(path)) {
+        HashMap<String, String> params = new HashMap<>();
+        params.put("body", body);
+        result = requestJs("remoteListDelete", params);
       } else if ("/api/remote/lists".equals(path)) {
         result = requestJs("remoteLists", new HashMap<>());
       } else if ("/api/remote/list-songs".equals(path)) {
@@ -449,6 +609,8 @@ public class TvModule extends ReactContextBaseJavaModule {
         params.put("id", queryParams.containsKey("id") ? queryParams.get("id") : "");
         params.put("page", queryParams.containsKey("page") ? queryParams.get("page") : "1");
         result = requestJs("remoteSonglistDetail", params);
+      } else if ("/api/theme-bg".equals(path)) {
+        result = requestJs("themeBg", new HashMap<>());
       } else if ("/api/remote/settings".equals(path)) {
         if ("POST".equals(method)) {
           HashMap<String, String> params = new HashMap<>();
@@ -532,6 +694,25 @@ public class TvModule extends ReactContextBaseJavaModule {
       return cached;
     } catch (Exception e) {
       return "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>LX Music · K歌点歌</title></head><body>K歌页面资源缺失</body></html>";
+    }
+  }
+
+  private String buildKtvAsset(String assetPath, boolean isJs) {
+    String cached = isJs ? commonJsCache : commonCssCache;
+    if (cached != null) return cached;
+    try (InputStream input = reactContext.getAssets().open(assetPath)) {
+      ByteArrayOutputStream output = new ByteArrayOutputStream();
+      byte[] buffer = new byte[8192];
+      int read;
+      while ((read = input.read(buffer)) != -1) {
+        output.write(buffer, 0, read);
+      }
+      cached = output.toString("UTF-8");
+      if (isJs) commonJsCache = cached;
+      else commonCssCache = cached;
+      return cached;
+    } catch (Exception e) {
+      return "";
     }
   }
 

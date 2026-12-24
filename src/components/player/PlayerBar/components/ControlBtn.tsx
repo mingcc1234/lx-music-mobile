@@ -1,6 +1,6 @@
-import { TouchableOpacity } from 'react-native'
+import { ActivityIndicator, TouchableOpacity } from 'react-native'
 import { Icon } from '@/components/common/Icon'
-import { useIsPlay } from '@/store/player/hook'
+import { useIsPlay, useIsPlayLoading } from '@/store/player/hook'
 import { useTheme } from '@/store/theme/hook'
 import { playNext, playPrev, togglePlay } from '@/core/player/player'
 import { createStyle } from '@/utils/tools'
@@ -36,11 +36,16 @@ const PlayNextBtn = () => {
 
 const TogglePlayBtn = () => {
   const isPlay = useIsPlay()
+  const isPlayLoading = useIsPlayLoading()
   const theme = useTheme()
 
   return (
     <TouchableOpacity style={styles.cotrolBtn} activeOpacity={0.5} onPress={togglePlay}>
-      <Icon name={isPlay ? 'pause' : 'play'} color={theme['c-button-font']} size={BTN_SIZE} />
+      {
+        isPlayLoading
+          ? <ActivityIndicator size="small" color={theme['c-button-font']} />
+          : <Icon name={isPlay ? 'pause' : 'play'} color={theme['c-button-font']} size={BTN_SIZE} />
+      }
     </TouchableOpacity>
   )
 }

@@ -8,7 +8,6 @@ import {
   getActiveInstrumentalSwitch,
   getMusicName,
   isAccompanimentName,
-  isInstrumentalModeEnabled,
   setActiveInstrumentalSwitch,
   setInstrumentalModeEnabled,
 } from '@/core/instrumental'
@@ -21,12 +20,10 @@ export const isInstrumentalSwitching = () => switching
 
 /**
  * 原曲/伴奏来回切换：保持当前播放进度无缝切换，不中断播放；
- * 切到伴奏后固定开启伴奏模式，后续切歌也保持伴奏；再次点击切回原曲并关闭伴奏模式
- * @param options.persistMode 是否在切换到伴奏后保持伴奏模式，默认 true
+ * 手动切到伴奏后固定伴奏模式，后续切歌也自动使用伴奏；切回原唱后恢复原曲模式
  */
-export const switchInstrumentalVersion = async(options?: { persistMode?: boolean }): Promise<boolean> => {
+export const switchInstrumentalVersion = async(): Promise<boolean> => {
   if (switching) return false
-  const persistMode = options?.persistMode !== false
   const playMusicInfo = playerState.playMusicInfo
   const currentMusic = playMusicInfo.musicInfo
   if (!currentMusic) {
@@ -39,7 +36,6 @@ export const switchInstrumentalVersion = async(options?: { persistMode?: boolean
   const active = getActiveInstrumentalSwitch()
   const currentIsAccompaniment = isAccompanimentName(getMusicName(currentMusic)) ||
     (active != null && active.accompaniment.id === currentId)
-  const prevMode = isInstrumentalModeEnabled()
   const switchingText = global.i18n.t(currentIsAccompaniment ? 'instrumental_switch_original_switching' : 'instrumental_switch_switching')
   try {
     setStatusText(switchingText)
@@ -49,13 +45,11 @@ export const switchInstrumentalVersion = async(options?: { persistMode?: boolean
       let original: LX.Player.PlayMusic | null = matchedActive?.original ?? null
       if (!original) original = await findOriginalFor(currentMusic)
       if (!original) {
-        setInstrumentalModeEnabled(prevMode)
         toast(global.i18n.t('instrumental_switch_original_failed'), 'short')
         return false
       }
-      const switched = await switchMusicInPlace(original)
+      const switched = await switchMusicInPlace(original, original)
       if (!switched) {
-        setInstrumentalModeEnabled(prevMode)
         toast(global.i18n.t('instrumental_switch_original_failed'), 'short')
         return false
       }
@@ -77,17 +71,16 @@ export const switchInstrumentalVersion = async(options?: { persistMode?: boolean
       if (found) accompaniment = found
     }
     if (!accompaniment) {
-      setInstrumentalModeEnabled(prevMode)
       toast(global.i18n.t('instrumental_switch_failed'), 'short')
       return false
     }
-    const switched = await switchMusicInPlace(accompaniment)
+    // 伴奏通常没有独立歌词，使用原曲信息获取歌词
+    const switched = await switchMusicInPlace(accompaniment, currentMusic)
     if (!switched) {
-      setInstrumentalModeEnabled(prevMode)
       toast(global.i18n.t('instrumental_switch_failed'), 'short')
       return false
     }
-    setInstrumentalModeEnabled(persistMode)
+    setInstrumentalModeEnabled(true)
     setActiveInstrumentalSwitch({
       original: currentMusic,
       originalListId: listId,
@@ -98,7 +91,6 @@ export const switchInstrumentalVersion = async(options?: { persistMode?: boolean
     return true
   } catch (err) {
     console.log(err)
-    setInstrumentalModeEnabled(prevMode)
     toast(global.i18n.t(currentIsAccompaniment ? 'instrumental_switch_original_failed' : 'instrumental_switch_failed'), 'short')
     return false
   } finally {

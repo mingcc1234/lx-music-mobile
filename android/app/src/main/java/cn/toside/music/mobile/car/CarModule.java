@@ -119,6 +119,7 @@ public class CarModule extends ReactContextBaseJavaModule {
   private BroadcastReceiver a2dpReceiver = null;
   private boolean a2dpSinkPlaying = false;
   private boolean a2dpConnectedFromBroadcast = false;
+  private boolean aclConnectedFromBroadcast = false;
 
   private final Handler mainHandler = new Handler(Looper.getMainLooper());
   private MediaSessionManager mediaSessionManager = null;
@@ -907,8 +908,8 @@ public class CarModule extends ReactContextBaseJavaModule {
       @Override
       public void run() {
         try {
-          String pkg = resolveBluetoothMusicPackage();
-          if (pkg == null || !launchPackage(pkg)) {
+          AppTarget target = resolveBluetoothMusicPackage();
+          if (target == null || !launchPackage(target)) {
             promise.resolve("");
             return;
           }
@@ -918,7 +919,7 @@ public class CarModule extends ReactContextBaseJavaModule {
               bringAppToFront();
             }
           }, BLUETOOTH_APP_RETURN_DELAY);
-          promise.resolve(pkg);
+          promise.resolve(target.packageName);
         } catch (Exception e) {
           promise.resolve("");
         }
@@ -926,11 +927,21 @@ public class CarModule extends ReactContextBaseJavaModule {
     });
   }
 
+  private static class AppTarget {
+    final String packageName;
+    final String activityName;
+
+    AppTarget(String packageName, String activityName) {
+      this.packageName = packageName;
+      this.activityName = activityName == null ? "" : activityName;
+    }
+  }
+
   /**
    * 查找车机上用于播放手机蓝牙音乐的应用：优先使用蓝牙媒体会话/通知所属包名，
-   * 其次按包名与桌面应用名称中的蓝牙/音乐关键词匹配
+   * 其次按包名与桌面应用名称中的蓝牙/音乐关键词匹配，并排除电话/通话记录/联系人等非音乐应用
    */
-  private String resolveBluetoothMusicPackage() {
+  private AppTarget resolveBluetoothMusicPackage() {
     LinkedHashSet<String> bluetoothPackages = new LinkedHashSet<>();
     try {
       updatePhoneMusicController();
@@ -961,7 +972,7 @@ public class CarModule extends ReactContextBaseJavaModule {
 
     PackageManager pm = reactContext.getPackageManager();
     String ownPackage = reactContext.getPackageName();
-    String bestPackage = null;
+    AppTarget bestTarget = null;
     int bestScore = 0;
     try {
       Intent launcherIntent = new Intent(Intent.ACTION_MAIN);
@@ -971,44 +982,72 @@ public class CarModule extends ReactContextBaseJavaModule {
         for (ResolveInfo info : activities) {
           if (info == null || info.activityInfo == null) continue;
           String pkg = info.activityInfo.packageName;
+          String activityName = info.activityInfo.name;
           if (pkg == null || ownPackage.equals(pkg)) continue;
-          if (pm.getLaunchIntentForPackage(pkg) == null) continue;
           String label = "";
           try {
             CharSequence text = info.loadLabel(pm);
             label = text == null ? "" : text.toString().toLowerCase(Locale.US);
           } catch (Exception ignored) {
           }
+          String pkgLower = pkg.toLowerCase(Locale.US);
           boolean btPackage = isBluetoothPackage(pkg);
           boolean labelHasBt = label.contains("蓝牙") || label.contains("bluetooth") || isBluetoothPackage(label);
           boolean labelHasMusic = label.contains("音乐") || label.contains("music") ||
-            label.contains("播放") || label.contains("音频") || label.contains("audio");
-          if (labelHasBt && (label.contains("设置") || label.contains("settings")) && !labelHasMusic) continue;
+            label.contains("播放") || label.contains("音频") || label.contains("audio") ||
+            label.contains("player") || label.contains("media");
+          boolean pkgHasMusic = pkgLower.contains("music") || pkgLower.contains("player") || pkgLower.contains("audio");
+          // 排除通话/联系人/拨号/设置等非音乐类应用，避免把蓝牙电话或通话记录应用当成蓝牙音乐应用
+          boolean labelIsNonMusic = label.contains("电话") || label.contains("通话") || label.contains("拨号") ||
+            label.contains("联系人") || label.contains("通讯录") || label.contains("短信") || label.contains("信息") ||
+            label.contains("phone") || label.contains("call") || label.contains("dial") ||
+            label.contains("contact") || label.contains("sms") || label.contains("message") ||
+            label.contains("设置") || label.contains("setting");
+          boolean pkgIsNonMusic = pkgLower.contains("phone") || pkgLower.contains("dial") ||
+            pkgLower.contains("contact") || pkgLower.contains("call") || pkgLower.contains("telecom") ||
+            pkgLower.contains("sms") || pkgLower.contains("setting") || pkgLower.contains("incallui");
+          if ((labelIsNonMusic || pkgIsNonMusic) && !labelHasMusic) continue;
+          boolean fromBluetoothMedia = bluetoothPackages.contains(pkg);
+          boolean musicRelated = labelHasMusic || pkgHasMusic;
+          if (!fromBluetoothMedia && !(musicRelated && (labelHasBt || btPackage))) continue;
           int score = 0;
-          if (bluetoothPackages.contains(pkg)) score += 12;
-          if (labelHasBt && labelHasMusic) score += 8;
-          else if (labelHasBt) score += 3;
-          if (btPackage && labelHasMusic) score += 6;
-          else if (btPackage) score += 2;
+          if (fromBluetoothMedia) score += 20;
+          if (labelHasBt && labelHasMusic) score += 10;
+          else if (btPackage && musicRelated) score += 6;
+          else if (labelHasBt && musicRelated) score += 6;
+          if (labelHasMusic) score += 4;
+          if (pkgHasMusic) score += 4;
           if (score > bestScore) {
             bestScore = score;
-            bestPackage = pkg;
+            bestTarget = new AppTarget(pkg, activityName);
           }
         }
       }
     } catch (Exception ignored) {
     }
-    if (bestPackage != null) return bestPackage;
+    if (bestTarget != null) return bestTarget;
     for (String pkg : bluetoothPackages) {
-      if (pm.getLaunchIntentForPackage(pkg) != null) return pkg;
+      if (pm.getLaunchIntentForPackage(pkg) != null) return new AppTarget(pkg, "");
     }
     return null;
   }
 
-  private boolean launchPackage(String packageName) {
+  private boolean launchPackage(AppTarget target) {
+    // 部分车机把蓝牙电话、通话记录与蓝牙音乐放在同一应用包的不同入口 Activity，
+    // 直接按包名启动会打开默认主入口（通话记录），需按解析到的音乐入口显式启动
+    if (!target.activityName.isEmpty()) {
+      try {
+        Intent intent = new Intent();
+        intent.setClassName(target.packageName, target.activityName);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        reactContext.startActivity(intent);
+        return true;
+      } catch (Exception ignored) {
+      }
+    }
     try {
       PackageManager pm = reactContext.getPackageManager();
-      Intent intent = pm.getLaunchIntentForPackage(packageName);
+      Intent intent = pm.getLaunchIntentForPackage(target.packageName);
       if (intent == null) return false;
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
       reactContext.startActivity(intent);
@@ -1362,6 +1401,11 @@ public class CarModule extends ReactContextBaseJavaModule {
     boolean bluetoothMediaLinked = hasSession && isBluetoothPackage(sessionPackage);
     bluetoothMediaLinked = bluetoothMediaLinked || (meta != null && isBluetoothPackage(meta.packageName));
     boolean connected = isA2dpConnected() || a2dpSinkPlaying || bluetoothMediaLinked || hasSession || meta != null;
+    boolean adapterEnabled = isBluetoothAdapterEnabled();
+    // 部分车机（厂商定制蓝牙芯片）完全不向第三方应用暴露蓝牙连接状态，也不产生媒体会话/通知，
+    // 但手机音乐经车机蓝牙通道播放时系统媒体流会处于活跃状态；本应用未播放时据此兜底判定手机蓝牙音乐
+    boolean audioFallback = !connected && adapterEnabled && isOtherMusicPlaying(ownPlaying);
+    if (audioFallback) connected = true;
     state.putBoolean("connected", connected);
 
     boolean phonePlaying;
@@ -1421,8 +1465,11 @@ public class CarModule extends ReactContextBaseJavaModule {
     else if (phonePlaying) source = meta != null ? "notification" : "audio";
     state.putString("source", source);
     // 诊断字段，供车机设置页排查手机蓝牙音乐检测问题
-    state.putBoolean("btEnabled", isBluetoothAdapterEnabled());
+    state.putBoolean("btEnabled", adapterEnabled);
     state.putString("btProfiles", describeConnectedBluetoothProfiles());
+    state.putInt("sdkInt", Build.VERSION.SDK_INT);
+    state.putInt("btBonded", countBondedBluetoothDevices());
+    state.putBoolean("audioFallback", audioFallback);
     state.putBoolean("sinkPlaying", a2dpSinkPlaying);
     state.putBoolean("hasSession", hasSession);
     state.putBoolean("sessionPlaying", sessionPlaying);
@@ -2159,8 +2206,49 @@ public class CarModule extends ReactContextBaseJavaModule {
           }
         }
       }
+      if (hasAclConnectedBondedDevice(adapter)) return true;
     }
-    return a2dpConnectedFromBroadcast || a2dpSinkPlaying;
+    return a2dpConnectedFromBroadcast || a2dpSinkPlaying || aclConnectedFromBroadcast;
+  }
+
+  /**
+   * 查询已配对设备中是否存在 ACL 已连接的设备（隐藏接口，部分车机可通过该方式拿到连接状态）
+   */
+  private boolean hasAclConnectedBondedDevice(BluetoothAdapter adapter) {
+    if (adapter == null) return false;
+    try {
+      Set<BluetoothDevice> bondedDevices = adapter.getBondedDevices();
+      if (bondedDevices == null || bondedDevices.isEmpty()) return false;
+      Method isConnectedMethod = null;
+      try {
+        isConnectedMethod = BluetoothDevice.class.getMethod("isConnected");
+      } catch (Exception ignored) {
+      }
+      if (isConnectedMethod == null) return false;
+      for (BluetoothDevice device : bondedDevices) {
+        if (device == null) continue;
+        try {
+          Object result = isConnectedMethod.invoke(device);
+          if (Boolean.TRUE.equals(result)) return true;
+        } catch (Exception ignored) {
+        }
+      }
+    } catch (Exception ignored) {
+    }
+    return false;
+  }
+
+  private int countBondedBluetoothDevices() {
+    try {
+      BluetoothManager bluetoothManager = (BluetoothManager) reactContext.getSystemService(Context.BLUETOOTH_SERVICE);
+      if (bluetoothManager == null) return 0;
+      BluetoothAdapter adapter = bluetoothManager.getAdapter();
+      if (adapter == null) return 0;
+      Set<BluetoothDevice> bondedDevices = adapter.getBondedDevices();
+      return bondedDevices == null ? 0 : bondedDevices.size();
+    } catch (Exception e) {
+      return 0;
+    }
   }
 
   private boolean isBluetoothAdapterEnabled() {
@@ -2200,6 +2288,10 @@ public class CarModule extends ReactContextBaseJavaModule {
           if (result.length() > 0) result.append(',');
           result.append(profileNames[i]);
         }
+      }
+      if (aclConnectedFromBroadcast || hasAclConnectedBondedDevice(adapter)) {
+        if (result.length() > 0) result.append(',');
+        result.append("ACL");
       }
     } catch (Exception ignored) {
     }
@@ -2269,6 +2361,16 @@ public class CarModule extends ReactContextBaseJavaModule {
         public void onReceive(Context context, Intent intent) {
           if (intent == null) return;
           String action = intent.getAction();
+          if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+            aclConnectedFromBroadcast = true;
+            notifyPhoneMusicChanged();
+            return;
+          }
+          if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
+            aclConnectedFromBroadcast = false;
+            notifyPhoneMusicChanged();
+            return;
+          }
           if (ACTION_A2DP_SINK_PLAYING_STATE_CHANGED.equals(action)) {
             int state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED);
             a2dpSinkPlaying = state == A2DP_SINK_STATE_PLAYING;
@@ -2293,6 +2395,8 @@ public class CarModule extends ReactContextBaseJavaModule {
       filter.addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED);
       filter.addAction(ACTION_A2DP_SINK_CONNECTION_STATE_CHANGED);
       filter.addAction(ACTION_A2DP_SINK_PLAYING_STATE_CHANGED);
+      filter.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+      filter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         reactContext.registerReceiver(a2dpReceiver, filter, Context.RECEIVER_EXPORTED);
       } else {

@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react'
-import { AppState, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, AppState, StyleSheet, TouchableOpacity, View } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
 import Image from '@/components/common/Image'
 import Text from '@/components/common/Text'
@@ -8,7 +8,7 @@ import Progress, { ProgressPlain } from '@/components/player/Progress'
 import OperationStatus from '@/components/player/OperationStatus'
 import QrCode from '@/components/common/QrCode'
 import Lyric from './Lyric'
-import { useIsPlay, usePlayerMusicInfo, useProgress } from '@/store/player/hook'
+import { useIsPlay, useIsPlayLoading, usePlayerMusicInfo, useProgress } from '@/store/player/hook'
 import { useBufferProgress } from '@/plugins/player'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
@@ -29,11 +29,12 @@ import { usePhoneMusicPlayback } from '@/store/phoneMusic/hook'
 import { sendPhoneMusicCommand } from '@/core/phoneMusic'
 import { openPhoneMusicAccessSettings } from '@/utils/nativeModules/car'
 
-const ControlBtn = ({ icon, size, onPress, primary = false }: {
+const ControlBtn = ({ icon, size, onPress, primary = false, loading = false }: {
   icon: string
   size: number
   onPress: () => void
   primary?: boolean
+  loading?: boolean
 }) => {
   const theme = useTheme()
   return (
@@ -52,7 +53,11 @@ const ControlBtn = ({ icon, size, onPress, primary = false }: {
         shadowOffset: { width: 0, height: 2 },
       }]}
     >
-      <Icon name={icon} rawSize={Math.round(size * (primary ? 0.46 : 0.4))} color={theme['c-button-font']} />
+      {
+        loading
+          ? <ActivityIndicator size="small" color={theme['c-button-font']} />
+          : <Icon name={icon} rawSize={Math.round(size * (primary ? 0.46 : 0.4))} color={theme['c-button-font']} />
+      }
     </TouchableOpacity>
   )
 }
@@ -63,6 +68,7 @@ const ControlBtn = ({ icon, size, onPress, primary = false }: {
 export default memo(({ componentId }: { componentId: string }) => {
   const musicInfo = usePlayerMusicInfo()
   const isPlay = useIsPlay()
+  const isPlayLoading = useIsPlayLoading()
   const { progress, nowPlayTimeStr, maxPlayTimeStr, maxPlayTime } = useProgress()
   const buffered = useBufferProgress()
   const theme = useTheme()
@@ -73,9 +79,10 @@ export default memo(({ componentId }: { componentId: string }) => {
   const remoteControl = useSettingValue('car.remoteControl')
   const serverUrl = useKtvServerUrl()
   const showPhoneQr = qrOrder || remoteControl
-  const qrUrl = serverUrl ? (remoteControl ? `${serverUrl}/remote` : serverUrl) : ''
-  const qrTitleKey = remoteControl ? 'ktv_remote_title' : 'ktv_scan_title'
-  const qrTipKey = remoteControl ? 'ktv_remote_tip' : 'ktv_playing_scan_tip'
+  // 非K歌模式的播放详情页二维码统一为手机遥控，扫码点歌仅在K歌模式显示
+  const qrUrl = serverUrl ? `${serverUrl}/remote` : ''
+  const qrTitleKey = 'ktv_remote_title'
+  const qrTipKey = 'ktv_remote_tip'
   const allowProgressBarSeek = useSettingValue('common.allowProgressBarSeek')
   const downloadFileName = useSettingValue('download.fileName')
   const { width: winWidth, height: winHeight } = useWindowSize()
@@ -305,7 +312,7 @@ export default memo(({ componentId }: { componentId: string }) => {
               : <PlayModeSelectBtn size={controlSize * 0.72} iconSize={Math.round(controlSize * 0.36)} />
           }
           <ControlBtn icon="prevMusic" size={controlSize * 0.86} onPress={handlePlayPrev} />
-          <ControlBtn icon={isPlaying ? 'pause' : 'play'} size={controlSize} primary onPress={handleTogglePlay} />
+          <ControlBtn icon={isPlaying ? 'pause' : 'play'} size={controlSize} primary loading={isPlayLoading} onPress={handleTogglePlay} />
           <ControlBtn icon="nextMusic" size={controlSize * 0.86} onPress={handlePlayNext} />
         </View>
         {
@@ -386,10 +393,10 @@ export default memo(({ componentId }: { componentId: string }) => {
                             <QrCode value={qrUrl} size={compact ? 64 : 86} quietZone={2} />
                             <View style={styles.qrTextWrap}>
                               <Text size={compact ? 11 : 13} color={theme['c-primary']} style={styles.qrTitle}>{t(qrTitleKey)}</Text>
-                              <Text size={compact ? 10 : 11} color={theme['c-font-label']} numberOfLines={1} style={styles.qrHint}>
+                              <Text size={compact ? 10 : 11} color={theme['c-font-label']} numberOfLines={2} style={styles.qrHint}>
                                 {t(qrTipKey)}
                               </Text>
-                              <Text size={compact ? 10 : 11} color={theme['c-font-label']} numberOfLines={1} style={styles.qrHint}>
+                              <Text size={compact ? 10 : 11} color={theme['c-font-label']} numberOfLines={2} style={styles.qrHint}>
                                 {qrUrl.replace(/^https?:\/\//, '')}
                               </Text>
                             </View>
@@ -558,7 +565,7 @@ const styles = StyleSheet.create({
   qrTextWrap: {
     flex: 1,
     minWidth: 0,
-    maxWidth: 170,
+    maxWidth: 230,
   },
   qrTitle: {
     fontWeight: '600',

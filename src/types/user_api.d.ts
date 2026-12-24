@@ -18,7 +18,6 @@ declare namespace LX {
       name: string
       description: string
       // script: string
-      allowShowUpdateAlert: boolean
       author: string
       homepage: string
       version: string
@@ -48,11 +47,6 @@ declare namespace LX {
     }
     type UserApiRequestCancelParams = string
     type UserApiSetApiParams = string
-
-    interface UserApiSetAllowUpdateAlertParams {
-      id: string
-      enable: boolean
-    }
 
     interface ImportUserApi {
       apiInfo: UserApiInfo

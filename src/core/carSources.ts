@@ -4,9 +4,11 @@ import recommendedScriptsJson from '@/resources/userApi/scripts.recommended.json
 import settingState from '@/store/setting/state'
 import { state as userApiState } from '@/store/userApi'
 import { updateSetting } from '@/core/common'
-import { importUserApi, removeUserApi } from '@/core/userApi'
+import { importUserApi, removeUserApi, updateUserApiScript } from '@/core/userApi'
 import { clearProbeApiId, setApiSource, setApiSourceForProbe } from '@/core/apiSource'
-import { getUserApiList, saveMusicUrl } from '@/utils/data'
+import { getUserApiList, getUserApiScript, saveMusicUrl } from '@/utils/data'
+import { getUserApiUpdateInfo } from '@/utils/nativeModules/userApi'
+import { httpFetch } from '@/utils/request'
 import { getData, saveData } from '@/plugins/storage'
 import { storageDataPrefix } from '@/config/constant'
 import { toNewMusicInfo, toOldMusicInfo } from '@/utils'
@@ -318,6 +320,185 @@ const getBuiltinSlugByApiId = async(apiId: string): Promise<string> => {
   return Object.keys(mapping).find(slug => mapping[slug].apiId === apiId) ?? ''
 }
 
+const SOURCE_UPDATE_TIMEOUT = 15_000
+const SOURCE_UPDATE_MAX_SIZE = 9_000_000
+const BUILTIN_AUTO_UPDATE_INTERVAL = 24 * 60 * 60 * 1000
+const BUILTIN_AUTO_UPDATE_CONCURRENCY = 3
+const UPDATE_URL_KEYS = ['url', 'scriptUrl', 'script_url', 'downloadUrl', 'download_url', 'updateUrl', 'update_url']
+
+export type SourceUpdateStatus = 'updated' | 'latest' | 'unsupported' | 'failed'
+export interface SourceUpdateResult {
+  status: SourceUpdateStatus
+  version?: string
+  message?: string
+}
+
+const sourceUpdateTasks = new Map<string, Promise<SourceUpdateResult>>()
+
+const normalizeScriptContent = (script: string): string => script.replace(/\r\n/g, '\n').trim()
+
+const isUserApiScriptContent = (text: string): boolean => {
+  return text.length <= SOURCE_UPDATE_MAX_SIZE && /^\/\*[\S\s]+?\*\//.test(text)
+}
+
+const collectUpdateUrlsFromJson = (data: unknown): string[] => {
+  const urls: string[] = []
+  const visit = (value: unknown, depth: number) => {
+    if (value == null || depth > 4) return
+    if (Array.isArray(value)) {
+      value.forEach(item => { visit(item, depth + 1) })
+      return
+    }
+    if (typeof value !== 'object') return
+    const record = value as Record<string, unknown>
+    for (const key of UPDATE_URL_KEYS) {
+      const candidate = record[key]
+      if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate) && !urls.includes(candidate)) {
+        urls.push(candidate)
+      }
+    }
+    for (const [key, child] of Object.entries(record)) {
+      if (UPDATE_URL_KEYS.includes(key)) continue
+      visit(child, depth + 1)
+    }
+  }
+  visit(data, 0)
+  return urls
+}
+
+const fetchUpdateScript = async(url: string, visited: Set<string> = new Set(), depth = 0): Promise<string | null> => {
+  if (depth > 2 || visited.has(url)) return null
+  visited.add(url)
+  const resp = await httpFetch(url, {
+    method: 'get',
+    timeout: SOURCE_UPDATE_TIMEOUT,
+    headers: { Accept: '*/*' },
+  }).promise
+  if (resp.statusCode && (resp.statusCode < 200 || resp.statusCode >= 300)) return null
+  let body = resp.body as unknown
+  if (typeof body === 'string') {
+    if (isUserApiScriptContent(body)) return body
+    try {
+      body = JSON.parse(body)
+    } catch {
+      return null
+    }
+  }
+  if (!body || typeof body !== 'object') return null
+  for (const nextUrl of collectUpdateUrlsFromJson(body)) {
+    const script = await fetchUpdateScript(nextUrl, visited, depth + 1).catch(() => null)
+    if (script) return script
+  }
+  return null
+}
+
+const toJsdelivrUrl = (url: string): string => {
+  const match = /^https?:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/i.exec(url)
+  return match ? `https://cdn.jsdelivr.net/gh/${match[1]}/${match[2]}@${match[3]}/${match[4]}` : ''
+}
+
+const getSourceUpdateUrls = async(apiId: string, preferredUrl?: string): Promise<string[]> => {
+  const urls: string[] = []
+  const add = (url?: string | null) => {
+    const trimmed = url?.trim()
+    if (trimmed && /^https?:\/\//i.test(trimmed) && !urls.includes(trimmed)) urls.push(trimmed)
+  }
+  add(preferredUrl)
+  add(getUserApiUpdateInfo(apiId)?.updateUrl)
+  const slug = await getBuiltinSlugByApiId(apiId)
+  if (slug) {
+    const upstreamUrl = builtinManifest.sources.find(source => source.id === slug)?.upstreamUrl
+    add(upstreamUrl)
+    if (upstreamUrl) add(toJsdelivrUrl(upstreamUrl))
+  }
+  return urls
+}
+
+const doUpdateSourceScript = async(apiId: string, preferredUrl?: string): Promise<SourceUpdateResult> => {
+  const currentScript = await getUserApiScript(apiId)
+  if (!currentScript) return { status: 'failed', message: 'script not found' }
+  const urls = await getSourceUpdateUrls(apiId, preferredUrl)
+  if (!urls.length) return { status: 'unsupported' }
+  const currentNorm = normalizeScriptContent(currentScript)
+  let lastError = ''
+  for (const url of urls) {
+    let script: string | null = null
+    try {
+      script = await fetchUpdateScript(url)
+    } catch (err) {
+      lastError = getErrorDetail(err)
+      continue
+    }
+    if (!script) continue
+    if (normalizeScriptContent(script) === currentNorm) return { status: 'latest' }
+    try {
+      const info = await updateUserApiScript(apiId, script)
+      const slug = await getBuiltinSlugByApiId(apiId)
+      if (slug) {
+        const enabledIds = getEnabledBuiltinIds()
+        if (!enabledIds.includes(slug)) setEnabledBuiltinIds([...enabledIds, slug])
+        await clearSourceFailure([slug])
+      }
+      if (settingState.setting['common.apiSource'] === apiId) setApiSource(apiId)
+      return { status: 'updated', version: info.version }
+    } catch (err) {
+      lastError = getErrorDetail(err)
+    }
+  }
+  return { status: 'failed', message: lastError || 'download failed' }
+}
+
+/**
+ * 更新指定自定义源脚本，优先使用脚本上报的更新地址，其次使用内置源清单的上游地址
+ */
+export const updateSourceScript = async(apiId: string, preferredUrl?: string): Promise<SourceUpdateResult> => {
+  const running = sourceUpdateTasks.get(apiId)
+  if (running) return running
+  const task = doUpdateSourceScript(apiId, preferredUrl).finally(() => {
+    sourceUpdateTasks.delete(apiId)
+  })
+  sourceUpdateTasks.set(apiId, task)
+  return task
+}
+
+/**
+ * 启动后自动检查并更新内置源脚本（默认每天最多检查一次）
+ */
+export const autoUpdateBuiltinSources = async(): Promise<void> => {
+  try {
+    const lastCheckedAt = await getData<number>(storageDataPrefix.carSourceUpdateCheckedAt) ?? 0
+    if (Date.now() - lastCheckedAt < BUILTIN_AUTO_UPDATE_INTERVAL) return
+    const mapping = await getMappingMap()
+    const apiIds: string[] = []
+    for (const meta of builtinManifest.sources) {
+      const apiId = mapping[meta.id]?.apiId
+      if (apiId && !apiIds.includes(apiId)) apiIds.push(apiId)
+    }
+    if (!apiIds.length) return
+    let cursor = 0
+    const worker = async() => {
+      while (cursor < apiIds.length) {
+        const apiId = apiIds[cursor++]
+        try {
+          const result = await updateSourceScript(apiId)
+          if (result.status === 'updated') {
+            const name = userApiState.list.find(api => api.id === apiId)?.name ?? apiId
+            writeLog.info(`[carSources] 音源已自动更新：${name}${result.version ? ` (${result.version})` : ''}`)
+          }
+        } catch (err) {
+          writeLog.warn(`[carSources] 音源自动更新失败：${apiId} - ${getErrorDetail(err)}`)
+        }
+      }
+    }
+    const workers: Array<Promise<void>> = []
+    for (let i = 0; i < Math.min(BUILTIN_AUTO_UPDATE_CONCURRENCY, apiIds.length); i++) workers.push(worker())
+    await Promise.all(workers)
+    await saveData(storageDataPrefix.carSourceUpdateCheckedAt, Date.now())
+  } catch (err) {
+    console.log(err)
+  }
+}
+
 /**
  * 旧版本默认只启用 4 个推荐源，升级后默认改为启用全部内置源
  */
@@ -384,11 +565,12 @@ export const ensureBuiltinSourceImported = async(slug: string): Promise<BuiltinI
     existing = userApiList.find(api => api.name === expectedName)
   }
   if (existing) {
-    if (existing.version === meta.version) {
-      if (!mapped || mapped.apiId !== existing.id) {
+    // mapping 记录的版本与内置清单一致时，说明已处理过内置脚本（或已通过在线更新到更新版本），无需重新导入内置旧脚本
+    if (existing.version === meta.version || mapped?.version === meta.version) {
+      if (!mapped || mapped.apiId !== existing.id || mapped.version !== meta.version) {
         await saveMappingMap({ ...mapping, [slug]: { apiId: existing.id, version: meta.version } })
       }
-      return { apiId: existing.id, version: meta.version, updated: false }
+      return { apiId: existing.id, version: existing.version, updated: false }
     }
     await removeUserApi([existing.id])
     // 脚本更新后旧的并发实例已失效，下次匹配时重新加载新脚本
@@ -766,8 +948,8 @@ export const startBuiltinSourceSelfCheck = async(): Promise<void> => {
     const currentSlug = await getBuiltinSlugByApiId(currentApiId)
     let targetSlug: string | null = null
     if (currentSlug) {
+      // 保留用户当前选择，仅在当前音源已失效/被停用时才切换到最快可用音源
       if (!sorted.includes(currentSlug)) targetSlug = sorted[0] ?? null
-      else if (sorted[0] && sorted[0] !== currentSlug) targetSlug = sorted[0]
     } else if (!currentApiId) {
       targetSlug = sorted[0] ?? null
     }

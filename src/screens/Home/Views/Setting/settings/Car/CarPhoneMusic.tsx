@@ -117,6 +117,13 @@ export default memo(() => {
                     phonePlaying: debugState.phonePlaying ? yes : no,
                   })}
                 </Text>
+                <Text size={12} color={theme['c-font-label']} style={styles.debugLine}>
+                  {t('car_phone_music_debug_line5', {
+                    sdk: debugState.sdkInt,
+                    bonded: debugState.btBonded,
+                    audio: debugState.audioFallback ? yes : no,
+                  })}
+                </Text>
               </View>
             )
           : null

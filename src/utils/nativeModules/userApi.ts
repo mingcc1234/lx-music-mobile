@@ -5,6 +5,15 @@ const { UserApiModule } = NativeModules
 export const MAIN_INSTANCE_ID = 'main'
 
 const loadScriptInfoMap = new Map<string, LX.UserApi.UserApiInfo>()
+export const getLoadScriptInfo = (instanceId: string = MAIN_INSTANCE_ID) => loadScriptInfoMap.get(instanceId)
+
+const updateInfoMap = new Map<string, { log?: string, updateUrl?: string }>()
+export const setUserApiUpdateInfo = (id: string, info: { log?: string, updateUrl?: string }) => {
+  updateInfoMap.set(id, { ...updateInfoMap.get(id), ...info })
+}
+export const getUserApiUpdateInfo = (id: string): { log?: string, updateUrl?: string } | undefined => {
+  return updateInfoMap.get(id)
+}
 export const loadScript = (info: LX.UserApi.UserApiInfo & { script: string }, instanceId: string = MAIN_INSTANCE_ID) => {
   loadScriptInfoMap.set(instanceId, info)
   UserApiModule.loadInstanceScript(instanceId, {
@@ -98,8 +107,6 @@ export const onScriptAction = (handler: (event: ActionsEvent) => void): () => vo
       const infoData = data as { info?: Record<string, unknown> } | null
       if (infoData?.info) infoData.info = { ...loadScriptInfo, ...infoData.info }
       else if (infoData) infoData.info = { ...loadScriptInfo }
-    } else if (event.action == 'showUpdateAlert') {
-      if (!loadScriptInfo?.allowShowUpdateAlert) return
     }
     const actionEvent: ActionsEvent = { ...event, data, instanceId }
     handler(actionEvent)

@@ -1,4 +1,4 @@
-import { type InitParams, MAIN_INSTANCE_ID, onScriptAction, sendAction, type ResponseParams, type UpdateInfoParams, type RequestParams } from '@/utils/nativeModules/userApi'
+import { getLoadScriptInfo, type InitParams, MAIN_INSTANCE_ID, onScriptAction, sendAction, setUserApiUpdateInfo, type ResponseParams, type UpdateInfoParams, type RequestParams } from '@/utils/nativeModules/userApi'
 import { log, setUserApiList, setUserApiStatus } from '@/core/userApi'
 import { isBuiltinSourceSwitching, isMusicUrlRequestPending, recoverFromSourceInitFailure } from '@/core/carSources'
 import { getProbeApiId } from '@/core/apiSource'
@@ -6,7 +6,7 @@ import settingState from '@/store/setting/state'
 import BackgroundTimer from 'react-native-background-timer'
 import { fetchData } from './request'
 import { getUserApiList } from '@/utils/data'
-import { confirmDialog, openUrl, tipDialog } from '@/utils/tools'
+import { tipDialog } from '@/utils/tools'
 
 
 export default async(setting: LX.AppSetting) => {
@@ -26,7 +26,7 @@ export default async(setting: LX.AppSetting) => {
       sendAction('response', {
         error: null,
         requestKey,
-        response,
+        response: response as any,
       })
     }).catch(err => {
       sendAction('response', {
@@ -197,29 +197,12 @@ export default async(setting: LX.AppSetting) => {
     }
     if (!global.lx.apiInitPromise[1]) global.lx.apiInitPromise[2](status)
   }
-  const showUpdateAlert = ({ name, log, updateUrl }: UpdateInfoParams) => {
-    // 更新服务不可达时脚本会发送“请手动查看更新”的提示，直接忽略，不弹窗打扰
-    if (/无法连接到?服务器|手动查看更新/.test(log)) return
-    if (updateUrl) {
-      void confirmDialog({
-        message: `${global.i18n.t('user_api_update_alert', { name })}\n${log}`,
-        // selection: true,
-        // showCancel: true,
-        confirmButtonText: global.i18n.t('user_api_update_alert_open_url'),
-        cancelButtonText: global.i18n.t('close'),
-      }).then(confirm => {
-        if (!confirm) return
-        setTimeout(() => {
-          void openUrl(updateUrl)
-        }, 300)
-      })
-    } else {
-      void tipDialog({
-        message: `${global.i18n.t('user_api_update_alert', { name })}\n${log}`,
-        // selection: true,
-        btnText: global.i18n.t('ok'),
-      })
+  const showUpdateAlert = (info: UpdateInfoParams, instanceId: string) => {
+    const loadInfo = getLoadScriptInfo(instanceId)
+    if (loadInfo?.id) {
+      setUserApiUpdateInfo(loadInfo.id, { log: info.log, updateUrl: info.updateUrl })
     }
+    console.log('userApi update alert:', loadInfo?.name ?? info.name, info.updateUrl, info.log)
   }
 
   onScriptAction((event) => {
@@ -241,7 +224,7 @@ export default async(setting: LX.AppSetting) => {
         cancelRequest(event.data, 'request canceled')
         break
       case 'showUpdateAlert':
-        showUpdateAlert(event.data)
+        showUpdateAlert(event.data, event.instanceId)
         break
       case 'log':
         switch ((event as unknown as { type: keyof typeof log }).type) {

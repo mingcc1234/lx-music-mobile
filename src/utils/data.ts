@@ -570,12 +570,34 @@ export const addUserApi = async(script: string): Promise<LX.UserApi.UserApiInfo>
   const apiInfo: LX.UserApi.UserApiInfo = {
     id: `user_api_${Math.random().toString().substring(2, 5)}_${Date.now()}`,
     ...scriptInfo,
-    allowShowUpdateAlert: true,
   }
   userApis.push(apiInfo)
   await saveDataMultiple([
     [userApiPrefix, userApis],
     [`${userApiPrefix}${apiInfo.id}`, script],
+  ])
+  return apiInfo
+}
+export const updateUserApiScript = async(id: string, script: string): Promise<LX.UserApi.UserApiInfo> => {
+  const result = /^\/\*[\S|\s]+?\*\//.exec(script)
+  if (!result) throw new Error(global.i18n.t('user_api_add_failed_tip'))
+  const targetIndex = userApis.findIndex(api => api.id == id)
+  if (targetIndex < 0) throw new Error('api not found')
+
+  const targetApi = userApis[targetIndex]
+  const scriptInfo = matchInfo(result[0])
+  const apiInfo: LX.UserApi.UserApiInfo = {
+    ...targetApi,
+    name: scriptInfo.name || targetApi.name,
+    description: scriptInfo.description || targetApi.description,
+    author: scriptInfo.author || targetApi.author,
+    homepage: scriptInfo.homepage || targetApi.homepage,
+    version: scriptInfo.version || targetApi.version,
+  }
+  userApis.splice(targetIndex, 1, apiInfo)
+  await saveDataMultiple([
+    [userApiPrefix, userApis],
+    [`${userApiPrefix}${id}`, script],
   ])
   return apiInfo
 }
@@ -593,9 +615,4 @@ export const removeUserApi = async(ids: string[]) => {
   if (_ids.length) await removeDataMultiple(_ids)
   return [...userApis]
 }
-export const setUserApiAllowShowUpdateAlert = async(id: string, enable: boolean) => {
-  const targetApi = userApis?.find(api => api.id == id)
-  if (!targetApi) return
-  targetApi.allowShowUpdateAlert = enable
-  await saveData(userApiPrefix, userApis)
-}
+

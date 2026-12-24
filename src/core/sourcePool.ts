@@ -1,5 +1,5 @@
 import BackgroundTimer from 'react-native-background-timer'
-import { destroy, loadScript, onScriptAction, sendAction } from '@/utils/nativeModules/userApi'
+import { destroy, loadScript, onScriptAction, sendAction, setUserApiUpdateInfo } from '@/utils/nativeModules/userApi'
 import { getUserApiList, getUserApiScript } from '@/utils/data'
 import { state as userApiState } from '@/store/userApi'
 import { fetchData } from '@/core/init/userApi/request'
@@ -133,6 +133,12 @@ const ensureListener = () => {
       case 'response':
         handleInstanceResponse(instanceId, event.data as unknown as { requestKey: string, status: boolean, errorMessage?: string, result?: any })
         break
+      case 'showUpdateAlert': {
+        if (!entry) break
+        const info = event.data as unknown as { log?: string, updateUrl?: string }
+        setUserApiUpdateInfo(entry.apiId, { log: info.log, updateUrl: info.updateUrl })
+        break
+      }
       default:
         break
     }

@@ -83,6 +83,7 @@ export const storageDataPrefix = {
   carBuiltinSourceMap: '@car_builtin_source_map',
   carBuiltinKnownIds: '@car_builtin_known_ids',
   carSourceStats: '@car_source_stats',
+  carSourceUpdateCheckedAt: '@car_source_update_checked_at',
   carSourcePref: '@car_source_pref__',
   carSourceToggle: '@car_toggle_source__',
 } as const

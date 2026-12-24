@@ -1,11 +1,11 @@
 import { memo } from 'react'
-import { StyleSheet, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native'
 import Image from '@/components/common/Image'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
 import Progress, { ProgressPlain } from '@/components/player/Progress'
 import { useBufferProgress } from '@/plugins/player'
-import { useIsPlay, usePlayerMusicInfo, useProgress } from '@/store/player/hook'
+import { useIsPlay, useIsPlayLoading, usePlayerMusicInfo, useProgress } from '@/store/player/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import { useWindowSize } from '@/utils/hooks'
@@ -19,11 +19,12 @@ import { sendPhoneMusicCommand } from '@/core/phoneMusic'
 import { useI18n } from '@/lang'
 import OperationStatus from '@/components/player/OperationStatus'
 
-const ControlBtn = ({ icon, size, onPress, primary = false }: {
+const ControlBtn = ({ icon, size, onPress, primary = false, loading = false }: {
   icon: string
   size: number
   onPress: () => void
   primary?: boolean
+  loading?: boolean
 }) => {
   const theme = useTheme()
   return (
@@ -37,7 +38,11 @@ const ControlBtn = ({ icon, size, onPress, primary = false }: {
         backgroundColor: primary ? theme['c-primary-alpha-800'] : 'transparent',
       }]}
     >
-      <Icon name={icon} rawSize={Math.round(size * (primary ? 0.46 : 0.4))} color={theme['c-button-font']} />
+      {
+        loading
+          ? <ActivityIndicator size="small" color={theme['c-button-font']} />
+          : <Icon name={icon} rawSize={Math.round(size * (primary ? 0.46 : 0.4))} color={theme['c-button-font']} />
+      }
     </TouchableOpacity>
   )
 }
@@ -48,6 +53,7 @@ const ControlBtn = ({ icon, size, onPress, primary = false }: {
 export default memo(() => {
   const musicInfo = usePlayerMusicInfo()
   const isPlay = useIsPlay()
+  const isPlayLoading = useIsPlayLoading()
   const { progress, nowPlayTimeStr, maxPlayTimeStr, maxPlayTime } = useProgress()
   const buffered = useBufferProgress()
   const theme = useTheme()
@@ -167,7 +173,7 @@ export default memo(() => {
             : <PlayModeSelectBtn size={Math.max(btnSize * 0.72, 44)} iconSize={Math.round(btnSize * 0.34)} />
         }
         <ControlBtn icon="prevMusic" size={btnSize * 0.86} onPress={handlePlayPrev} />
-        <ControlBtn icon={isPlaying ? 'pause' : 'play'} size={btnSize} primary onPress={handleTogglePlay} />
+        <ControlBtn icon={isPlaying ? 'pause' : 'play'} size={btnSize} primary loading={!isPhoneMode && isPlayLoading} onPress={handleTogglePlay} />
         <ControlBtn icon="nextMusic" size={btnSize * 0.86} onPress={handlePlayNext} />
       </View>
     </View>

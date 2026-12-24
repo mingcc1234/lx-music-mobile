@@ -10,6 +10,8 @@ import {
   // Setting,
 } from '@/screens'
 import { Provider } from '@/store/Provider'
+import { TvFocusScope } from '@/components/tv/TvFocusScope'
+import { isTvEnvironment } from '@/core/tv'
 
 import {
   HOME_SCREEN,
@@ -27,15 +29,22 @@ import SyncModeModal from './components/SyncModeModal'
 
 function WrappedComponent(Component: any) {
   return function inject(props: Record<string, any>) {
-    const EnhancedComponent = () => (
+    const EnhancedComponent = () => {
+      const content = <Component {...props} />
+      return isTvEnvironment()
+        ? (
+            <TvFocusScope priority={-10} acceptTouchables>
+              {content}
+            </TvFocusScope>
+          )
+        : content
+    }
+
+    return (
       <Provider>
-        <Component
-          {...props}
-        />
+        <EnhancedComponent />
       </Provider>
     )
-
-    return <EnhancedComponent />
   }
 }
 

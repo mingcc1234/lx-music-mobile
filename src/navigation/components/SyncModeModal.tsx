@@ -7,6 +7,7 @@ import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
 import { useI18n } from '@/lang'
 import ModalContent from './ModalContent'
+import TvFocusable from '@/components/tv/TvFocusable'
 import syncState from '@/store/sync/state'
 import CheckBox from '@/components/common/CheckBox'
 import { setSyncModeComponentId } from '@/core/sync'
@@ -69,6 +70,21 @@ const styles = createStyle({
 })
 
 
+const FocusButton = ({ id, label, onPress }: {
+  id: string
+  label: string
+  onPress: () => void
+}) => {
+  const theme = useTheme()
+  return (
+    <TvFocusable id={id} onPress={onPress}>
+      <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={onPress}>
+        <Text size={13} color={theme['c-button-font']}>{label}</Text>
+      </Button>
+    </TvFocusable>
+  )
+}
+
 const ListModeModal = () => {
   const theme = useTheme()
   const t = useI18n()
@@ -87,34 +103,26 @@ const ListModeModal = () => {
           <View style={{ ...styles.btnGroup, marginTop: 0 }}>
             <Text size={14}>{t('sync__mode_merge_tip')}</Text>
             <View style={styles.btns}>
-              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={() => { handleSelectMode('merge_local_remote') }}>
-                <Text size={13} color={theme['c-button-font']}>{t('sync__mode_merge_btn_local_remote')}</Text>
-              </Button>
-              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={() => { handleSelectMode('merge_remote_local') }}>
-                <Text size={13} color={theme['c-button-font']}>{t('sync__mode_merge_btn_remote_local')}</Text>
-              </Button>
+              <FocusButton id="listMergeLocalRemote" label={t('sync__mode_merge_btn_local_remote')} onPress={() => { handleSelectMode('merge_local_remote') }} />
+              <FocusButton id="listMergeRemoteLocal" label={t('sync__mode_merge_btn_remote_local')} onPress={() => { handleSelectMode('merge_remote_local') }} />
             </View>
           </View>
           <View style={styles.btnGroup}>
             <Text size={14}>{t('sync__mode_overwrite_label')}</Text>
             <View style={styles.btns}>
-              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={() => { handleSelectMode('overwrite_local_remote') }}>
-                <Text size={13} color={theme['c-button-font']}>{t('sync__mode_overwrite_btn_local_remote')}</Text>
-              </Button>
-              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={() => { handleSelectMode('overwrite_remote_local') }}>
-                <Text size={13} color={theme['c-button-font']}>{t('sync__mode_overwrite_btn_remote_local')}</Text>
-              </Button>
+              <FocusButton id="listOverwriteLocalRemote" label={t('sync__mode_overwrite_btn_local_remote')} onPress={() => { handleSelectMode('overwrite_local_remote') }} />
+              <FocusButton id="listOverwriteRemoteLocal" label={t('sync__mode_overwrite_btn_remote_local')} onPress={() => { handleSelectMode('overwrite_remote_local') }} />
             </View>
             <View>
-              <CheckBox check={isOverwrite} onChange={setOverwrite} label={t('sync__mode_overwrite')} />
+              <TvFocusable id="listOverwriteFull" onPress={() => { setOverwrite(!isOverwrite) }} style={{ alignSelf: 'flex-start' }}>
+                <CheckBox check={isOverwrite} onChange={setOverwrite} label={t('sync__mode_overwrite')} />
+              </TvFocusable>
             </View>
           </View>
           <View style={styles.btnGroup}>
             <Text size={14}>{t('sync__mode_other_label')}</Text>
             <View style={styles.btns}>
-              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={() => { handleSelectMode('cancel') }}>
-                <Text size={13} color={theme['c-button-font']}>{t('sync__mode_overwrite_btn_cancel')}</Text>
-              </Button>
+              <FocusButton id="listCancel" label={t('sync__mode_overwrite_btn_cancel')} onPress={() => { handleSelectMode('cancel') }} />
             </View>
           </View>
         </ScrollView>
@@ -153,31 +161,21 @@ const DislikeModeModal = () => {
           <View style={{ ...styles.btnGroup, marginTop: 0 }}>
             <Text size={14}>{t('sync__mode_merge_tip')}</Text>
             <View style={styles.btns}>
-              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={() => { handleSelectMode('merge_local_remote') }}>
-                <Text size={13} color={theme['c-button-font']}>{t('sync__mode_merge_btn_local_remote')}</Text>
-              </Button>
-              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={() => { handleSelectMode('merge_remote_local') }}>
-                <Text size={13} color={theme['c-button-font']}>{t('sync__mode_merge_btn_remote_local')}</Text>
-              </Button>
+              <FocusButton id="dislikeMergeLocalRemote" label={t('sync__mode_merge_btn_local_remote')} onPress={() => { handleSelectMode('merge_local_remote') }} />
+              <FocusButton id="dislikeMergeRemoteLocal" label={t('sync__mode_merge_btn_remote_local')} onPress={() => { handleSelectMode('merge_remote_local') }} />
             </View>
           </View>
           <View style={styles.btnGroup}>
             <Text size={14}>{t('sync__mode_overwrite_label')}</Text>
             <View style={styles.btns}>
-              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={() => { handleSelectMode('overwrite_local_remote') }}>
-                <Text size={13} color={theme['c-button-font']}>{t('sync__mode_overwrite_btn_local_remote')}</Text>
-              </Button>
-              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={() => { handleSelectMode('overwrite_remote_local') }}>
-                <Text size={13} color={theme['c-button-font']}>{t('sync__mode_overwrite_btn_remote_local')}</Text>
-              </Button>
+              <FocusButton id="dislikeOverwriteLocalRemote" label={t('sync__mode_overwrite_btn_local_remote')} onPress={() => { handleSelectMode('overwrite_local_remote') }} />
+              <FocusButton id="dislikeOverwriteRemoteLocal" label={t('sync__mode_overwrite_btn_remote_local')} onPress={() => { handleSelectMode('overwrite_remote_local') }} />
             </View>
           </View>
           <View style={styles.btnGroup}>
             <Text size={14}>{t('sync__mode_other_label')}</Text>
             <View style={styles.btns}>
-              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={() => { handleSelectMode('cancel') }}>
-                <Text size={13} color={theme['c-button-font']}>{t('sync__mode_overwrite_btn_cancel')}</Text>
-              </Button>
+              <FocusButton id="dislikeCancel" label={t('sync__mode_overwrite_btn_cancel')} onPress={() => { handleSelectMode('cancel') }} />
             </View>
           </View>
         </ScrollView>
@@ -207,7 +205,7 @@ export default ({ componentId }: { componentId: string }) => {
   }, [])
 
   return (
-    <ModalContent>
+    <ModalContent defaultId={syncState.type == 'dislike' ? 'dislikeMergeLocalRemote' : 'listMergeLocalRemote'}>
       {
         syncState.type == 'list' ? <ListModeModal />
           : syncState.type == 'dislike' ? <DislikeModeModal />

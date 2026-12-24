@@ -1,6 +1,7 @@
 // import needle from 'needle'
 // import progress from 'request-progress'
 import BackgroundTimer from 'react-native-background-timer'
+import { fetchUrlHeaders } from '@/utils/nativeModules/tv'
 
 const defaultHeaders = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.100 Safari/537.36',
@@ -82,20 +83,59 @@ export const fetchData = (url, { timeout = 13_000, ...options }) => {
 
   return {
     request: handleRequestData(options).then(options => {
+      const method = String(options.method || 'GET').toUpperCase()
+      const requestHeaders = options.headers || {}
+      const isRangeProbe = Object.keys(requestHeaders).some(key => key.toLowerCase() === 'range')
+      if (method === 'HEAD' || isRangeProbe) {
+        const nativeHeaders = {}
+        for (const [key, value] of Object.entries(requestHeaders)) nativeHeaders[key] = String(value)
+        return fetchUrlHeaders(url, method, nativeHeaders, timeout)
+          .then((result) => {
+            if (!result || !result.status) throw new Error('Network request failed')
+            return {
+              headers: result.headers || {},
+              body: '',
+              statusCode: result.status,
+              statusMessage: result.statusMessage || '',
+              url: result.url || url,
+              ok: result.status >= 200 && result.status < 300,
+            }
+          })
+          .finally(() => {
+            if (id == null) return
+            BackgroundTimer.clearTimeout(id)
+          })
+      }
       return global.fetch(url, {
         ...options,
         signal: controller.signal,
-      }).then(resp => (options.binary ? resp.blob() : resp.text()).then(text => {
-        // console.log(options, headers, text)
-        return {
-          headers: resp.headers.map,
-          body: text,
-          statusCode: resp.status,
-          statusMessage: resp.statusText,
-          url: resp.url,
-          ok: resp.ok,
+      }).then(resp => {
+        if (!options.binary) {
+          const length = Number(resp.headers?.get?.('content-length') ?? 0)
+          const contentType = (resp.headers?.get?.('content-type') ?? '').toLowerCase()
+          if (
+            (Number.isFinite(length) && length > 20 * 1024 * 1024) ||
+            contentType.startsWith('audio/') ||
+            contentType.startsWith('video/')
+          ) {
+            try {
+              controller.abort()
+            } catch {}
+            return Promise.reject(new Error('response body too large'))
+          }
         }
-      })).then(resp => {
+        return (options.binary ? resp.blob() : resp.text()).then(text => {
+          // console.log(options, headers, text)
+          return {
+            headers: resp.headers.map,
+            body: text,
+            statusCode: resp.status,
+            statusMessage: resp.statusText,
+            url: resp.url,
+            ok: resp.ok,
+          }
+        })
+      }).then(resp => {
         if (options.binary) {
           return blobToBuffer(resp.body).then(buffer => {
             resp.body = buffer

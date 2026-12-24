@@ -71,7 +71,7 @@ const preloadNextMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, seq: numb
   const url = await getMusicUrl({ musicInfo }).catch(() => '')
   if (seq !== preloadSeq || !url) return
   console.log('preload url', url)
-  const [cached, available] = await Promise.all([isCached(url), checkUrl(url).then(() => true).catch(() => false)])
+  const [cached, available] = await Promise.all([isCached(url).catch(() => false), checkUrl(url).then(() => true).catch(() => false)])
   if (seq !== preloadSeq) return
   if (!cached && !available) {
     const refreshUrl = await getMusicUrl({ musicInfo, isRefresh: true }).catch(() => '')
@@ -160,6 +160,8 @@ const preloadNextMusic = async(curTime: number, preCache: boolean) => {
     if (!musicInfo) return
     if (preCache) await preCacheNextMusic(musicInfo, seq)
     else await preloadNextMusicUrl(musicInfo, seq)
+  } catch (err) {
+    console.log('preload next music error', err)
   } finally {
     if (seq === preloadSeq) preloadMusicInfo.isLoading = false
   }

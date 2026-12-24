@@ -1,6 +1,7 @@
 // import needle from 'needle'
 // import progress from 'request-progress'
 import BackgroundTimer from 'react-native-background-timer'
+import { fetchUrlHeaders } from '@/utils/nativeModules/tv'
 import { requestMsg } from './message'
 import { bHh } from './musicSdk/options'
 import { deflateRaw } from 'pako'
@@ -180,17 +181,34 @@ const fetchData = (url, { timeout = 15000, ...options }) => {
       return global.fetch(url, {
         ...options,
         signal: controller.signal,
-      }).then(resp => (options.binary ? resp.blob() : resp.text()).then(text => {
-        // console.log(options, headers, text)
-        return {
-          headers: resp.headers.map,
-          body: text,
-          statusCode: resp.status,
-          statusMessage: resp.statusText,
-          url: resp.url,
-          ok: resp.ok,
+      }).then(resp => {
+        // 防止误把音频等超大响应按文本读取导致内存溢出
+        if (!options.binary) {
+          const length = Number(resp.headers?.get?.('content-length') ?? 0)
+          const contentType = (resp.headers?.get?.('content-type') ?? '').toLowerCase()
+          if (
+            (Number.isFinite(length) && length > 20 * 1024 * 1024) ||
+            contentType.startsWith('audio/') ||
+            contentType.startsWith('video/')
+          ) {
+            try {
+              controller.abort()
+            } catch {}
+            return Promise.reject(new Error('response body too large'))
+          }
         }
-      })).then(resp => {
+        return (options.binary ? resp.blob() : resp.text()).then(text => {
+          // console.log(options, headers, text)
+          return {
+            headers: resp.headers.map,
+            body: text,
+            statusCode: resp.status,
+            statusMessage: resp.statusText,
+            url: resp.url,
+            ok: resp.ok,
+          }
+        })
+      }).then(resp => {
         if (options.binary) {
           return blobToBuffer(resp.body).then(buffer => {
             resp.body = buffer
@@ -217,11 +235,14 @@ const fetchData = (url, { timeout = 15000, ...options }) => {
 }
 
 export const checkUrl = async(url, options = {}) => {
-  return fetchData(url, { method: 'head', ...options }).request.then(resp => {
-    if (resp.statusCode === 200) {
-      return Promise.resolve()
-    } else {
-      throw new Error(resp.statusCode)
-    }
-  })
+  // 通过原生层只探测响应头，不读取响应体，避免 RN fetch 缓冲整个音频文件导致 OOM
+  if (!/^https?:\/\//i.test(url)) throw new Error('invalid url')
+  const result = await fetchUrlHeaders(url, 'GET', {
+    ...defaultHeaders,
+    Range: 'bytes=0-1',
+    ...(options.headers || {}),
+  }, options.timeout ?? 5000)
+  const status = result?.status ?? 0
+  if (status >= 200 && status < 400) return
+  throw new Error(String(status))
 }

@@ -7,6 +7,7 @@ import ListImportExport, { type ListImportExportType } from './ListImportExport'
 import { handleCopyListNames, handleRemove, handleSync } from './listAction'
 import ListMusicSort, { type ListMusicSortType } from './ListMusicSort'
 import DuplicateMusic, { type DuplicateMusicType } from './DuplicateMusic'
+import ImportClipboardMusic, { type ImportClipboardMusicType } from './ImportClipboardMusic'
 
 
 export default () => {
@@ -15,6 +16,7 @@ export default () => {
   const listNameEditRef = useRef<ListNameEditType>(null)
   const listMusicSortRef = useRef<ListMusicSortType>(null)
   const duplicateMusicRef = useRef<DuplicateMusicType>(null)
+  const importClipboardMusicRef = useRef<ImportClipboardMusicType>(null)
   const listImportExportRef = useRef<ListImportExportType>(null)
 
   useEffect(() => {
@@ -41,6 +43,7 @@ export default () => {
           <ListNameEdit ref={listNameEditRef} />
           <ListMusicSort ref={listMusicSortRef} />
           <DuplicateMusic ref={duplicateMusicRef} />
+          <ImportClipboardMusic ref={importClipboardMusicRef} />
           <ListImportExport ref={listImportExportRef} />
           <ListMenu
             ref={listMenuRef}
@@ -51,6 +54,7 @@ export default () => {
             onImport={(info, position) => listImportExportRef.current?.import(info, position)}
             onExport={(info, position) => listImportExportRef.current?.export(info, position)}
             onCopyNames={info => { void handleCopyListNames(info) }}
+            onImportCopyNames={info => { importClipboardMusicRef.current?.show(info.id) }}
             onRemove={info => { handleRemove(info) }}
             onSync={info => { handleSync(info) }}
             onSelectLocalFile={(info, position) => listImportExportRef.current?.selectFile(info, position)}

@@ -368,6 +368,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   } catch (err: any) {
     console.log(err)
     if (useAllSourceMatch) throw err
+    if (!settingState.setting['player.autoSourceSwitch']) throw err
     if (!allowToggleSource || err.message == requestMsg.tooManyRequests) throw err
     // 当前使用的内置音源获取歌曲失败时，记录原因并自动停用
     await recordActiveBuiltinSourceFailure(settingState.setting['common.apiSource'], err).catch(() => {})
@@ -455,6 +456,7 @@ export const handleGetOnlinePicUrl = async({ musicInfo, isRefresh, onToggleSourc
   musicInfo: LX.Music.MusicInfoOnline
   isFromCache: boolean
 }> => {
+  await waitForSourceProbeIdle()
   // console.log(musicInfo.source)
   let reqPromise
   try {
@@ -546,6 +548,7 @@ export const handleGetOnlineLyricInfo = async({ musicInfo, onToggleSource, isRef
   lyricInfo: LX.Music.LyricInfo | LX.Player.LyricInfo
   isFromCache: boolean
 }> => {
+  await waitForSourceProbeIdle()
   // console.log(musicInfo.source)
   let reqPromise
   try {

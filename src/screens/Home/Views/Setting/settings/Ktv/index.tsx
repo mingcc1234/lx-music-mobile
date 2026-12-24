@@ -69,19 +69,6 @@ const KtvLyricMode = () => {
   )
 }
 
-const KtvAutoInstrumental = () => {
-  const t = useI18n()
-  const theme = useTheme()
-  const autoInstrumental = useSettingValue('tv.ktvAutoInstrumental')
-
-  return (
-    <View style={styles.content}>
-      <CheckBoxItem check={autoInstrumental} label={t('setting_tv_ktv_auto_instrumental')} onChange={(autoInstrumental) => { updateSetting({ 'tv.ktvAutoInstrumental': autoInstrumental }) }} />
-      <Text size={13} color={theme['c-font-label']} style={styles.tip}>{t('setting_tv_ktv_auto_instrumental_desc')}</Text>
-    </View>
-  )
-}
-
 const KtvSoundEffect = () => {
   const t = useI18n()
   const theme = useTheme()
@@ -103,7 +90,6 @@ export default memo(() => {
       <IsKtvMode />
       <IsQrOrder />
       <KtvOneSong />
-      <KtvAutoInstrumental />
       <KtvLyricMode />
       <KtvSoundEffect />
       <KtvShowTime />

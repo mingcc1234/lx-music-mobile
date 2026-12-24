@@ -1,14 +1,14 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import Text from '@/components/common/Text'
 import { View, TouchableOpacity, ScrollView } from 'react-native'
-import { confirmDialog, createStyle } from '@/utils/tools'
+import { confirmDialog, createStyle, toast } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
-import { useUserApiList, state as userApiState } from '@/store/userApi'
+import { useStatus, useUserApiList, state as userApiState } from '@/store/userApi'
 import { useSettingValue } from '@/store/setting/hook'
-import { removeUserApi, setUserApiAllowShowUpdateAlert } from '@/core/userApi'
+import { removeUserApi } from '@/core/userApi'
+import { updateSourceScript } from '@/core/carSources'
 import { BorderRadius } from '@/theme'
-import CheckBox from '@/components/common/CheckBox'
 import { Icon } from '@/components/common/Icon'
 import settingState from '@/store/setting/state'
 import apiSourceInfo from '@/utils/musicSdk/api-source-info'
@@ -19,26 +19,34 @@ import { formatSourceFailReason, formatSourceSpeed, sortUserApiListByStatus, use
 const formatVersionName = (version: string) => {
   return /^\d/.test(version) ? `v${version}` : version
 }
-const ListItem = ({ item, status, activeId, onRemove, onChangeAllowShowUpdateAlert }: {
+const ListItem = ({ item, status, active, statusLabel, updating, onUpdate, onRemove, onSelect }: {
   item: LX.UserApi.UserApiInfo
   status?: BuiltinSourceStatus
-  activeId: string
+  active: boolean
+  statusLabel: string
+  updating: boolean
+  onUpdate: (id: string, name: string) => void
   onRemove: (id: string, name: string) => void
-  onChangeAllowShowUpdateAlert: (id: string, enabled: boolean) => void
+  onSelect: (id: string) => void
 }) => {
   const theme = useTheme()
   const t = useI18n()
-  const changeAllowShowUpdateAlert = (check: boolean) => {
-    onChangeAllowShowUpdateAlert(item.id, check)
+  const disabled = status ? !status.usable : false
+  const handleUpdate = () => {
+    onUpdate(item.id, item.name)
   }
   const handleRemove = () => {
     onRemove(item.id, item.name)
   }
+  const handleSelect = () => {
+    if (disabled || active) return
+    onSelect(item.id)
+  }
 
   return (
-    <View style={{ ...styles.listItem, backgroundColor: activeId == item.id ? theme['c-primary-background-active'] : 'transparent' }}>
-      <View style={styles.listItemLeft}>
-        <Text size={14}>
+    <View style={{ ...styles.listItem, backgroundColor: active ? theme['c-primary-background-active'] : 'transparent' }}>
+      <TouchableOpacity style={styles.listItemLeft} onPress={handleSelect} disabled={disabled} activeOpacity={0.7}>
+        <Text size={14} color={disabled ? theme['c-font-label'] : undefined}>
           {item.name}
           {
             item.version ? (
@@ -57,6 +65,11 @@ const ListItem = ({ item, status, activeId, onRemove, onChangeAllowShowUpdateAle
           ) : null
         }
         {
+          statusLabel ? (
+            <Text size={12} color={theme['c-font-label']}>{statusLabel}</Text>
+          ) : null
+        }
+        {
           status?.speedMs != null ? (
             <Text size={12} color={theme['c-font-label']}>{formatSourceSpeed(t, status.speedMs)}</Text>
           ) : null
@@ -68,10 +81,16 @@ const ListItem = ({ item, status, activeId, onRemove, onChangeAllowShowUpdateAle
             </Text>
           ) : null
         }
-        <CheckBox check={item.allowShowUpdateAlert} label={t('user_api_allow_show_update_alert')} onChange={changeAllowShowUpdateAlert} size={0.86} />
-      </View>
+      </TouchableOpacity>
       <View style={styles.listItemRight}>
-        <TouchableOpacity style={styles.btn} onPress={handleRemove}>
+        <TouchableOpacity style={styles.btn} onPress={handleUpdate} disabled={updating}>
+          {
+            updating
+              ? <Text size={12} color={theme['c-font-label']}>{t('user_api_updating')}</Text>
+              : <Icon name="available_updates" color={theme['c-button-font']} />
+          }
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.btn} onPress={handleRemove} disabled={updating}>
           <Icon name="close" color={theme['c-button-font']} />
         </TouchableOpacity>
       </View>
@@ -92,9 +111,19 @@ export default () => {
   const userApiList = useUserApiList()
   const statusMap = useBuiltinSourceStatus()
   const sortedUserApiList = useMemo(() => sortUserApiListByStatus(userApiList, statusMap), [userApiList, statusMap])
-  const apiSource = useSettingValue('common.apiSource')
   const theme = useTheme()
   const t = useI18n()
+  const [updatingId, setUpdatingId] = useState<string | null>(null)
+  const apiSourceSetting = useSettingValue('common.apiSource')
+  const apiStatus = useStatus()
+  const getApiStatus = useCallback(() => {
+    if (apiStatus.status) return t('setting_basic_source_status_success')
+    if (apiStatus.message == 'initing') return t('setting_basic_source_status_initing')
+    return t('setting_basic_source_status_failed')
+  }, [apiStatus, t])
+  const handleSelect = useCallback((id: string) => {
+    setApiSource(id)
+  }, [])
 
   const handleRemove = useCallback(async(id: string, name: string) => {
     const confirm = await confirmDialog({
@@ -112,9 +141,35 @@ export default () => {
       }
     })
   }, [])
-  const handleChangeAllowShowUpdateAlert = useCallback((id: string, enabled: boolean) => {
-    void setUserApiAllowShowUpdateAlert(id, enabled)
-  }, [])
+
+  const handleUpdate = useCallback(async(id: string, name: string) => {
+    if (updatingId) return
+    setUpdatingId(id)
+    try {
+      const result = await updateSourceScript(id)
+      switch (result.status) {
+        case 'updated':
+          if (result.version) {
+            toast(t('user_api_update_success_version', { name, version: formatVersionName(result.version) }), 'long')
+          } else {
+            toast(t('user_api_update_success', { name }), 'long')
+          }
+          break
+        case 'latest':
+          toast(t('user_api_update_latest', { name }), 'short')
+          break
+        case 'unsupported':
+          toast(t('user_api_update_no_url'), 'long')
+          break
+        default:
+          toast(t('user_api_update_failed', { name, message: result.message ?? '' }), 'long')
+      }
+    } catch (err: any) {
+      toast(t('user_api_update_failed', { name, message: err?.message ?? '' }), 'long')
+    } finally {
+      setUpdatingId(null)
+    }
+  }, [updatingId, t])
 
   return (
     <ScrollView style={styles.scrollView} keyboardShouldPersistTaps={'always'}>
@@ -127,9 +182,12 @@ export default () => {
                 key={item.id}
                 item={item}
                 status={statusMap[item.id]}
-                activeId={apiSource}
+                active={item.id == apiSourceSetting}
+                statusLabel={item.id == apiSourceSetting ? `[${getApiStatus()}]` : ''}
+                updating={updatingId == item.id}
+                onUpdate={handleUpdate}
                 onRemove={handleRemove}
-                onChangeAllowShowUpdateAlert={handleChangeAllowShowUpdateAlert}
+                onSelect={handleSelect}
               />
               )
             })
@@ -164,6 +222,8 @@ const styles = createStyle({
   },
   listItemRight: {
     flex: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
     // backgroundColor: 'rgba(0, 0, 0, 0.2)',
   },
   // btns: {
@@ -179,5 +239,3 @@ const styles = createStyle({
     marginBottom: 15,
   },
 })
-
-

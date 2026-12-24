@@ -1,6 +1,7 @@
 import { action, state } from '@/store/userApi'
-import { addUserApi, getUserApiScript, removeUserApi as removeUserApiFromStore, setUserApiAllowShowUpdateAlert as setUserApiAllowShowUpdateAlertFromStore } from '@/utils/data'
+import { addUserApi, getUserApiScript, removeUserApi as removeUserApiFromStore, updateUserApiScript as updateUserApiScriptFromStore } from '@/utils/data'
 import { destroy, loadScript } from '@/utils/nativeModules/userApi'
+import { destroyPoolSource } from '@/core/sourcePool'
 import { log as writeLog } from '@/utils/log'
 
 
@@ -38,9 +39,11 @@ export const removeUserApi = async(ids: string[]) => {
   action.setUserApiList(list)
 }
 
-export const setUserApiAllowShowUpdateAlert = async(id: string, enable: boolean) => {
-  await setUserApiAllowShowUpdateAlertFromStore(id, enable)
-  action.setUserApiAllowShowUpdateAlert(id, enable)
+export const updateUserApiScript = async(id: string, script: string) => {
+  const info = await updateUserApiScriptFromStore(id, script)
+  action.updateUserApi(info)
+  destroyPoolSource(id)
+  return info
 }
 
 export const log = {

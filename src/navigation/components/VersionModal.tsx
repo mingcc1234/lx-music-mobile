@@ -12,6 +12,7 @@ import Text from '@/components/common/Text'
 import { useI18n } from '@/lang'
 import { useVersionDownloadProgressUpdated, useVersionInfo, useVersionInfoIgnoreVersionUpdated } from '@/store/version/hook'
 import ModalContent from './ModalContent'
+import TvFocusable from '@/components/tv/TvFocusable'
 import { checkUpdate, downloadUpdate, hideModal, setIgnoreVersion } from '@/core/version'
 
 const VersionItem = ({ version, desc }: VersionInfo) => {
@@ -174,28 +175,34 @@ const VersionModal = ({ componentId }: { componentId: string }) => {
   }
 
   return (
-    <ModalContent>
+    <ModalContent defaultId="versionClose">
       <Content title={title} newVersionInfo={versionInfo.newVersion} />
       { tip.length ? <Text style={styles.tip} color={theme['c-primary-font']}>{tip}</Text> : null }
       <View style={styles.btns}>
         {
           ignoreBtn.show
             ? (
-                <Button disabled={ignoreBtn.disabled} style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleIgnore}>
-                  <Text color={theme['c-button-font']}>{ignoreBtn.text}</Text>
-                </Button>
+                <TvFocusable id="versionIgnore" onPress={handleIgnore} disabled={ignoreBtn.disabled} style={styles.btnWrap}>
+                  <Button disabled={ignoreBtn.disabled} style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleIgnore}>
+                    <Text color={theme['c-button-font']}>{ignoreBtn.text}</Text>
+                  </Button>
+                </TvFocusable>
               )
             : null
         }
-        <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleCancel}>
-          <Text color={theme['c-button-font']}>{closeBtnText}</Text>
-        </Button>
+        <TvFocusable id="versionClose" onPress={handleCancel} style={styles.btnWrap}>
+          <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleCancel}>
+            <Text color={theme['c-button-font']}>{closeBtnText}</Text>
+          </Button>
+        </TvFocusable>
         {
           confirmBtn.show
             ? (
-                <Button disabled={confirmBtn.disabled} style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleConfirm}>
-                  <Text color={theme['c-button-font']}>{confirmBtn.text}</Text>
-                </Button>
+                <TvFocusable id="versionConfirm" onPress={handleConfirm} disabled={confirmBtn.disabled} style={styles.btnWrap}>
+                  <Button disabled={confirmBtn.disabled} style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleConfirm}>
+                    <Text color={theme['c-button-font']}>{confirmBtn.text}</Text>
+                  </Button>
+                </TvFocusable>
               )
             : null
         }
@@ -247,15 +254,18 @@ const styles = createStyle({
     paddingLeft: 15,
     // paddingRight: 15,
   },
-  btn: {
+  btnWrap: {
     flex: 1,
+    marginRight: 15,
+  },
+  btn: {
+    width: '100%',
     paddingTop: 10,
     paddingBottom: 10,
     paddingLeft: 10,
     paddingRight: 10,
     alignItems: 'center',
     borderRadius: 4,
-    marginRight: 15,
   },
 })
 

@@ -7,8 +7,9 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
-import type { View } from 'react-native'
+import { Dimensions, type View } from 'react-native'
 import { onTvKey, setRemoteKeyEnabled, type TvKey } from '@/utils/nativeModules/tv'
+import { registerTvScrollShiftListener, scrollForTvDirection, type TvScrollTarget } from './tvScrollRegistry'
 
 interface FocusRect {
   x: number
@@ -24,6 +25,7 @@ interface FocusableItem {
   ref: React.RefObject<ViewNode>
   onPress: () => void
   rect: FocusRect | null
+  scrollTarget?: TvScrollTarget | null
 }
 
 type Direction = 'up' | 'down' | 'left' | 'right'
@@ -31,31 +33,48 @@ type Direction = 'up' | 'down' | 'left' | 'right'
 class FocusManager {
   private readonly items = new Map<string, FocusableItem>()
   private focusedId: string | null = null
-  private readonly listeners = new Set<() => void>()
-  private measuring = false
+  private readonly listeners = new Map<string, Set<() => void>>()
   private defaultId: string | null
+  readonly priority: number
+  readonly acceptTouchables: boolean
 
-  constructor(defaultId: string | null) {
+  constructor(defaultId: string | null, priority = 0, acceptTouchables = false) {
     this.defaultId = defaultId
+    this.priority = priority
+    this.acceptTouchables = acceptTouchables
   }
 
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener)
+  subscribe = (id: string, listener: () => void) => {
+    let listeners = this.listeners.get(id)
+    if (!listeners) {
+      listeners = new Set()
+      this.listeners.set(id, listeners)
+    }
+    const set = listeners
+    set.add(listener)
     return () => {
-      this.listeners.delete(listener)
+      set.delete(listener)
+      if (!set.size) this.listeners.delete(id)
     }
   }
 
   getFocusedId = () => this.focusedId
 
-  private emit() {
-    for (const listener of this.listeners) listener()
+  private emit(prevId: string | null, nextId: string | null) {
+    const ids = [prevId, nextId]
+    for (const id of ids) {
+      if (!id) continue
+      const listeners = this.listeners.get(id)
+      if (!listeners) continue
+      for (const listener of listeners) listener()
+    }
   }
 
   setFocused(id: string | null) {
     if (id === this.focusedId) return
+    const prevId = this.focusedId
     this.focusedId = id
-    this.emit()
+    this.emit(prevId, id)
   }
 
   setDefault(id: string | null) {
@@ -80,6 +99,16 @@ class FocusManager {
     }
   }
 
+  ensureFocus() {
+    if (this.focusedId != null && this.items.has(this.focusedId)) return
+    if (this.defaultId && this.items.has(this.defaultId)) {
+      this.setFocused(this.defaultId)
+      return
+    }
+    const first = this.items.keys().next().value
+    if (first) this.setFocused(first)
+  }
+
   private measureItem(item: FocusableItem) {
     const node = item.ref.current
     if (!node || typeof node.measureInWindow != 'function') return
@@ -90,36 +119,13 @@ class FocusManager {
     } catch {}
   }
 
-  refreshRects() {
-    for (const item of this.items.values()) this.measureItem(item)
+  refreshItem(id: string) {
+    const item = this.items.get(id)
+    if (item) this.measureItem(item)
   }
 
-  private async measureAll(): Promise<void> {
-    const tasks: Array<Promise<void>> = []
-    for (const item of this.items.values()) {
-      const node = item.ref.current
-      if (!node || typeof node.measureInWindow != 'function') continue
-      tasks.push(new Promise<void>((resolve) => {
-        let settled = false
-        const done = () => {
-          if (settled) return
-          settled = true
-          resolve()
-        }
-        const timer = setTimeout(done, 60)
-        try {
-          node.measureInWindow((x, y, width, height) => {
-            clearTimeout(timer)
-            if (width > 0 && height > 0) item.rect = { x, y, width, height }
-            done()
-          })
-        } catch {
-          clearTimeout(timer)
-          done()
-        }
-      }))
-    }
-    await Promise.all(tasks)
+  refreshRects() {
+    for (const item of this.items.values()) this.measureItem(item)
   }
 
   focusFirst() {
@@ -141,24 +147,15 @@ class FocusManager {
       return
     }
     if (key === 'menu') return
-    if (this.measuring) return
-    this.measuring = true
-    void this.measureAll().then(() => {
-      this.measuring = false
-      this.moveFocus(key)
-    }).catch(() => {
-      this.measuring = false
-    })
+    this.moveFocus(key)
   }
 
-  private moveFocus(direction: Direction) {
-    const current = this.focusedId ? this.items.get(this.focusedId) : null
-    if (!current?.rect) {
-      this.refreshRects()
-      this.focusFirst()
-      return
-    }
-    const cur = current.rect
+  private findCandidate(
+    current: FocusableItem,
+    cur: FocusRect,
+    direction: Direction,
+    sameTarget: TvScrollTarget | null,
+  ): string | null {
     const curCx = cur.x + cur.width / 2
     const curCy = cur.y + cur.height / 2
     let bestId: string | null = null
@@ -166,9 +163,20 @@ class FocusManager {
 
     for (const item of this.items.values()) {
       if (item.id === current.id || !item.rect) continue
+      if (sameTarget && item.scrollTarget !== sameTarget) continue
       const rect = item.rect
       const cx = rect.x + rect.width / 2
       const cy = rect.y + rect.height / 2
+      // 过滤屏幕外元素，避免焦点跳到需滚动才能看到的内容
+      if (this.acceptTouchables) {
+        const sr = item.scrollTarget?.rect
+        if (sr) {
+          if (cx < sr.x || cx > sr.x + sr.width || cy < sr.y || cy > sr.y + sr.height) continue
+        } else {
+          const win = Dimensions.get('window')
+          if (cx < 0 || cx > win.width || cy < 0 || cy > win.height) continue
+        }
+      }
       const dx = cx - curCx
       const dy = cy - curCy
       let primary = 0
@@ -204,7 +212,45 @@ class FocusManager {
         bestId = item.id
       }
     }
-    if (bestId) this.setFocused(bestId)
+    return bestId
+  }
+
+  private moveFocus(direction: Direction) {
+    const current = this.focusedId ? this.items.get(this.focusedId) : null
+    if (!current?.rect) {
+      this.refreshRects()
+      this.focusFirst()
+      return
+    }
+    const cur = current.rect
+    const scrollTarget = current.scrollTarget ?? null
+    if (this.acceptTouchables && scrollTarget) {
+      // 优先在当前滚动容器内移动，避免跨区域跳到下方固定按钮导致列表无法翻页
+      const inTarget = this.findCandidate(current, cur, direction, scrollTarget)
+      if (inTarget) {
+        this.setFocused(inTarget)
+        return
+      }
+      const isHorizontal = direction === 'left' || direction === 'right'
+      if (isHorizontal === scrollTarget.horizontal && scrollForTvDirection(direction, cur, scrollTarget)) {
+        return
+      }
+    }
+    const bestId = this.findCandidate(current, cur, direction, null)
+    if (bestId) {
+      this.setFocused(bestId)
+      return
+    }
+    if (this.acceptTouchables) {
+      scrollForTvDirection(direction, cur)
+    }
+  }
+
+  shiftScrollRects(target: TvScrollTarget, dx: number, dy: number) {
+    for (const item of this.items.values()) {
+      if (item.scrollTarget !== target || !item.rect) continue
+      item.rect = { x: item.rect.x + dx, y: item.rect.y + dy, width: item.rect.width, height: item.rect.height }
+    }
   }
 }
 
@@ -213,12 +259,19 @@ const FocusContext = createContext<FocusManager | null>(null)
 const scopeStack: FocusManager[] = []
 let globalKeyUnsubscribe: (() => void) | null = null
 
+const getTopScope = (): FocusManager | null => {
+  let top: FocusManager | null = null
+  for (const manager of scopeStack) {
+    if (top == null || manager.priority >= top.priority) top = manager
+  }
+  return top
+}
+
 const pushScope = (manager: FocusManager) => {
   scopeStack.push(manager)
   if (globalKeyUnsubscribe == null) {
     globalKeyUnsubscribe = onTvKey((key) => {
-      const top = scopeStack[scopeStack.length - 1]
-      top?.handleKey(key)
+      getTopScope()?.handleKey(key)
     })
   }
   void setRemoteKeyEnabled(true)
@@ -234,12 +287,14 @@ const popScope = (manager: FocusManager) => {
   }
 }
 
-export const TvFocusScope = ({ children, defaultId }: {
+export const TvFocusScope = ({ children, defaultId, priority = 0, acceptTouchables = false }: {
   children: ReactNode
   defaultId?: string
+  priority?: number
+  acceptTouchables?: boolean
 }) => {
   const managerRef = useRef<FocusManager | null>(null)
-  if (managerRef.current == null) managerRef.current = new FocusManager(defaultId ?? null)
+  if (managerRef.current == null) managerRef.current = new FocusManager(defaultId ?? null, priority, acceptTouchables)
   const manager = managerRef.current
 
   useEffect(() => {
@@ -249,13 +304,20 @@ export const TvFocusScope = ({ children, defaultId }: {
   useEffect(() => {
     pushScope(manager)
     const timer = setTimeout(() => {
+      manager.ensureFocus()
       manager.refreshRects()
     }, 200)
+    const removeRefresher = acceptTouchables
+      ? registerTvScrollShiftListener((target, dx, dy) => {
+        manager.shiftScrollRects(target, dx, dy)
+      })
+      : null
     return () => {
       clearTimeout(timer)
+      removeRefresher?.()
       popScope(manager)
     }
-  }, [manager])
+  }, [manager, acceptTouchables])
 
   return (
     <FocusContext.Provider value={manager}>
@@ -264,8 +326,12 @@ export const TvFocusScope = ({ children, defaultId }: {
   )
 }
 
-export const useTvFocus = (id: string, onPress: () => void) => {
-  const manager = useContext(FocusContext)
+const useFocusRegistration = (
+  manager: FocusManager | null,
+  id: string,
+  onPress: () => void,
+  scrollTarget?: TvScrollTarget | null,
+) => {
   const ref = useRef<ViewNode>(null)
   const onPressRef = useRef(onPress)
   onPressRef.current = onPress
@@ -277,21 +343,38 @@ export const useTvFocus = (id: string, onPress: () => void) => {
       ref,
       onPress: () => { onPressRef.current() },
       rect: null,
+      scrollTarget,
     })
-  }, [manager, id])
+  }, [manager, id, scrollTarget])
 
-  const focused = useSyncExternalStore(
-    manager ? manager.subscribe : () => () => {},
-    () => manager?.getFocusedId() === id,
-  )
+  const subscribe = useCallback((listener: () => void) => {
+    return manager ? manager.subscribe(id, listener) : () => {}
+  }, [manager, id])
+  const getSnapshot = useCallback(() => {
+    return manager?.getFocusedId() === id
+  }, [manager, id])
+  const focused = useSyncExternalStore(subscribe, getSnapshot)
 
   const onLayout = useCallback(() => {
-    manager?.refreshRects()
-  }, [manager])
+    manager?.refreshItem(id)
+  }, [manager, id])
 
   const focus = useCallback(() => {
     manager?.setFocused(id)
   }, [manager, id])
 
   return { ref, focused, onLayout, focus }
+}
+
+export const useTvFocus = (id: string, onPress: () => void) => {
+  const manager = useContext(FocusContext)
+  return useFocusRegistration(manager, id, onPress)
+}
+
+/**
+ * 普通移动端页面组件使用的焦点注册：仅当所在页面处于电视环境且未处于显式 TvFocusScope 内时生效
+ */
+export const useAutoTvFocus = (id: string, onPress: () => void, scrollTarget?: TvScrollTarget | null) => {
+  const manager = useContext(FocusContext)
+  return useFocusRegistration(manager != null && manager.acceptTouchables ? manager : null, id, onPress, scrollTarget)
 }

@@ -9,14 +9,14 @@ import OperationStatus from '@/components/player/OperationStatus'
 import Lyric from './Car/Lyric'
 import TvButton from '@/components/tv/TvButton'
 import { TvFocusScope } from '@/components/tv/TvFocusScope'
-import { useIsPlay, usePlayMusicInfo, usePlayerMusicInfo, useProgress, useTempPlayList } from '@/store/player/hook'
+import { useIsPlay, useIsPlayLoading, usePlayMusicInfo, usePlayerMusicInfo, useProgress, useTempPlayList } from '@/store/player/hook'
 import { useBufferProgress } from '@/plugins/player'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useI18n } from '@/lang'
 import { useStatusbarHeight } from '@/store/common/hook'
 import { useWindowSize } from '@/utils/hooks'
-import { play, playNext, playPrev, togglePlay } from '@/core/player/player'
+import { play, playNext, togglePlay } from '@/core/player/player'
 import { clearTempPlayeList, removeTempPlayList, shuffleTempPlayList, topTempPlayList } from '@/core/player/tempPlayList'
 import { switchCurrentMusicSource } from '@/core/carSourceSwitch'
 import { isAccompanimentName, switchInstrumentalVersion } from '@/core/instrumentalSwitch'
@@ -79,6 +79,7 @@ export default memo(() => {
   const musicInfo = usePlayerMusicInfo()
   const playMusicInfo = usePlayMusicInfo()
   const isPlay = useIsPlay()
+  const isPlayLoading = useIsPlayLoading()
   const { progress, nowPlayTimeStr, maxPlayTimeStr, maxPlayTime } = useProgress()
   const buffered = useBufferProgress()
   const tempPlayList = useTempPlayList()
@@ -158,10 +159,6 @@ export default memo(() => {
     togglePlay()
   }
 
-  const handlePrev = () => {
-    void playPrev()
-  }
-
   const handleNext = () => {
     void playNext()
   }
@@ -175,7 +172,7 @@ export default memo(() => {
   const handleSwitchSource = () => {
     if (switchingSource) return
     setSwitchingSource(true)
-    void switchCurrentMusicSource().finally(() => {
+    void switchCurrentMusicSource().catch(() => {}).finally(() => {
       setSwitchingSource(false)
     })
   }
@@ -183,7 +180,7 @@ export default memo(() => {
   const handleSwitchInstrumental = () => {
     if (switchingInstrumental) return
     setSwitchingInstrumental(true)
-    void switchInstrumentalVersion().finally(() => {
+    void switchInstrumentalVersion().catch(() => {}).finally(() => {
       setSwitchingInstrumental(false)
     })
   }
@@ -448,7 +445,7 @@ export default memo(() => {
                           <View style={styles.qrWrap}>
                             <QrCode value={qrUrl} size={qrSize} quietZone={2} />
                           </View>
-                          <Text size={Math.round(13 * uiScale)} color={theme['c-font']} numberOfLines={1} style={styles.centerText}>{qrUrl}</Text>
+                          <Text size={Math.round(13 * uiScale)} color={theme['c-font']} numberOfLines={2} style={[styles.centerText, { width: '100%' }]}>{qrUrl}</Text>
                           <Text size={Math.round(12 * uiScale)} color={theme['c-font-label']} style={styles.centerText}>{t(qrTipKey)}</Text>
                         </>
                       )
@@ -477,7 +474,7 @@ export default memo(() => {
                                   <Text size={listTextSize} color={theme['c-font']} numberOfLines={1}>
                                     {item.name}{item.instrumental ? ` (${t('ktv_tag_instrumental')})` : ''}
                                   </Text>
-                                  <Text size={Math.round(11 * uiScale)} color={theme['c-font-label']} numberOfLines={1}>
+                                  <Text size={Math.round(11 * uiScale)} color={theme['c-font-label']} numberOfLines={2}>
                                     {item.singer}{item.ownerName ? ` · ${item.ownerName}` : ''}
                                   </Text>
                                 </View>
@@ -551,8 +548,6 @@ export default memo(() => {
   return (
     <TvFocusScope defaultId="ktvPlay">
       <View style={[styles.container, { paddingTop: statusBarHeight }]}>
-        <View style={[styles.ambientTop, { backgroundColor: theme['c-primary-alpha-900'] }]} pointerEvents="none" />
-        <View style={[styles.ambientBottom, { backgroundColor: theme['c-primary-alpha-900'] }]} pointerEvents="none" />
         <View style={[styles.header, { paddingHorizontal: padding, height: headerHeight }]}>
           <View style={styles.headerLeft}>
             <View style={[styles.badge, { backgroundColor: theme['c-primary-alpha-800'], paddingHorizontal: Math.round(12 * uiScale), paddingVertical: Math.round(6 * uiScale) }]}>
@@ -630,9 +625,55 @@ export default memo(() => {
           <View style={styles.lyricPanel}>
             <Lyric
               mode={ktvLyricMode}
-              fontScale={(ktvLyricMode == 'full' ? (isPortrait ? 1.0 : 1.15) : (isPortrait ? 1.15 : 1.5)) * uiScale}
+              fontScale={(ktvLyricMode == 'full' ? (isPortrait ? 1.0 : 1.15) : (isPortrait ? 1.15 : 1.2)) * uiScale}
             />
           </View>
+
+          {
+            !isPortrait
+              ? (
+                  <View style={[styles.playingQueueCard, {
+                    width: Math.max(Math.round(winWidth * 0.22), 210),
+                    padding: Math.round(12 * uiScale),
+                    gap: Math.round(8 * uiScale),
+                    backgroundColor: theme['c-primary-alpha-900'],
+                    borderColor: theme['c-border-background'],
+                  }]}>
+                    <Text size={Math.round(13 * uiScale)} color={theme['c-primary']} style={styles.queueTitle}>
+                      {t('ktv_queue_title')} ({queueItems.length})
+                    </Text>
+                    {
+                      queueItems.length
+                        ? (
+                            <View style={{ gap: Math.round(7 * uiScale) }}>
+                              {
+                                queueItems.slice(0, 6).map((item, index) => (
+                                  <View key={index} style={[styles.playingQueueItem, { gap: Math.round(6 * uiScale) }]}>
+                                    <Text size={Math.round(11 * uiScale)} color={theme['c-primary']} style={styles.playingQueueIndex}>{index + 1}</Text>
+                                    <View style={styles.playingQueueInfo}>
+                                      <Text size={Math.round(13 * uiScale)} color={theme['c-font']} numberOfLines={1}>
+                                        {item.name}{item.instrumental ? ` (${t('ktv_tag_instrumental')})` : ''}
+                                      </Text>
+                                      <Text size={Math.round(10 * uiScale)} color={theme['c-font-label']} numberOfLines={2}>
+                                        {item.singer}{item.ownerName ? ` · ${t('ktv_queue_owner', { name: item.ownerName })}` : ''}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                ))
+                              }
+                              {
+                                queueItems.length > 6
+                                  ? <Text size={Math.round(10 * uiScale)} color={theme['c-font-label']}>{t('ktv_queue_more', { num: queueItems.length - 6 })}</Text>
+                                  : null
+                              }
+                            </View>
+                          )
+                        : <Text size={Math.round(11 * uiScale)} color={theme['c-font-label']} style={styles.centerText}>{t('ktv_queue_empty')}</Text>
+                    }
+                  </View>
+                )
+              : null
+          }
 
           {
             !isPortrait && showPhoneQr
@@ -650,7 +691,7 @@ export default memo(() => {
                         ? (
                             <>
                               <QrCode value={qrUrl} size={playingQrSize} quietZone={2} />
-                              <Text size={Math.round(10 * uiScale)} color={theme['c-font-label']} numberOfLines={1} style={styles.centerText}>
+                              <Text size={Math.round(10 * uiScale)} color={theme['c-font-label']} numberOfLines={2} style={[styles.centerText, { width: '100%' }]}>
                                 {qrUrl.replace(/^https?:\/\//, '')}
                               </Text>
                             </>
@@ -662,6 +703,38 @@ export default memo(() => {
               : null
           }
         </View>
+
+        {
+          isPortrait && queueItems.length
+            ? (
+                <View style={[styles.playingQueueStrip, {
+                  marginHorizontal: padding,
+                  padding: Math.round(10 * uiScale),
+                  backgroundColor: theme['c-primary-alpha-900'],
+                  borderColor: theme['c-border-background'],
+                }]}>
+                  <Text size={Math.round(12 * uiScale)} color={theme['c-primary']} style={styles.queueTitle}>
+                    {t('ktv_queue_title')} ({queueItems.length})
+                  </Text>
+                  {
+                    queueItems.slice(0, 3).map((item, index) => (
+                      <View key={index} style={[styles.playingQueueItem, { gap: Math.round(6 * uiScale) }]}>
+                        <Text size={Math.round(11 * uiScale)} color={theme['c-primary']} style={styles.playingQueueIndex}>{index + 1}</Text>
+                        <View style={styles.playingQueueInfo}>
+                          <Text size={Math.round(12 * uiScale)} color={theme['c-font']} numberOfLines={1}>
+                            {item.name}{item.instrumental ? ` (${t('ktv_tag_instrumental')})` : ''}
+                          </Text>
+                          <Text size={Math.round(10 * uiScale)} color={theme['c-font-label']} numberOfLines={2}>
+                            {item.singer}{item.ownerName ? ` · ${t('ktv_queue_owner', { name: item.ownerName })}` : ''}
+                          </Text>
+                        </View>
+                      </View>
+                    ))
+                  }
+                </View>
+              )
+            : null
+        }
 
         {
           isPortrait && showPhoneQr
@@ -680,7 +753,7 @@ export default memo(() => {
                   }
                   <View style={styles.qrStripText}>
                     <Text size={Math.round(13 * uiScale)} color={theme['c-primary']} style={styles.cardTitle}>{t(qrTitleKey)}</Text>
-                    <Text size={Math.round(11 * uiScale)} color={theme['c-font']} numberOfLines={1}>
+                    <Text size={Math.round(11 * uiScale)} color={theme['c-font']} numberOfLines={2}>
                       {qrUrl ? qrUrl.replace(/^https?:\/\//, '') : t('ktv_scan_connecting')}
                     </Text>
                     <Text size={Math.round(11 * uiScale)} color={theme['c-font-label']} numberOfLines={2}>{t(qrTipKey)}</Text>
@@ -693,18 +766,9 @@ export default memo(() => {
         <View style={[styles.controlsWrap, { paddingHorizontal: padding, paddingBottom: padding, gap: Math.round(8 * uiScale) }]}>
           <View style={[styles.controlsPrimary, { gap }]}>
             <TvButton
-              id="ktvPrev"
-              icon="prevMusic"
-              label={t('ktv_prev')}
-              iconSize={Math.round(22 * uiScale)}
-              textSize={Math.round(14 * uiScale)}
-              onPress={handlePrev}
-              style={{ flex: 1, minWidth: controlMinWidth, height: controlHeight }}
-            />
-            <TvButton
               id="ktvPlay"
-              icon={isPlay ? 'pause' : 'play'}
-              label={isPlay ? t('pause') : t('play')}
+              icon={isPlayLoading ? 'music_time' : (isPlay ? 'pause' : 'play')}
+              label={isPlayLoading ? t('loading') : (isPlay ? t('pause') : t('play'))}
               iconSize={Math.round(26 * uiScale)}
               textSize={Math.round(16 * uiScale)}
               onPress={handleTogglePlay}
@@ -750,7 +814,8 @@ export default memo(() => {
               textSize={Math.round(13 * uiScale)}
               active={showQueue}
               onPress={openQueue}
-              style={{ flex: 1, minWidth: controlMinWidth, height: secondaryControlHeight }}
+              innerStyle={{ paddingHorizontal: 6 }}
+              style={{ flex: 1.25, minWidth: controlMinWidth, height: secondaryControlHeight }}
             />
             <TvButton
               id="ktvLyricMode"
@@ -759,7 +824,8 @@ export default memo(() => {
               iconSize={Math.round(18 * uiScale)}
               textSize={Math.round(13 * uiScale)}
               onPress={handleToggleLyricMode}
-              style={{ flex: 1, minWidth: controlMinWidth, height: secondaryControlHeight }}
+              innerStyle={{ paddingHorizontal: 6 }}
+              style={{ flex: 1.05, minWidth: controlMinWidth, height: secondaryControlHeight }}
             />
             <TvButton
               id="ktvSoundEffect"
@@ -769,7 +835,8 @@ export default memo(() => {
               textSize={Math.round(13 * uiScale)}
               active={ktvSoundEffect}
               onPress={handleToggleSoundEffect}
-              style={{ flex: 1.15, minWidth: controlMinWidth, height: secondaryControlHeight }}
+              innerStyle={{ paddingHorizontal: 6 }}
+              style={{ flex: 1.45, minWidth: controlMinWidth, height: secondaryControlHeight }}
             />
             <TvButton
               id="ktvRoundRobin"
@@ -779,7 +846,8 @@ export default memo(() => {
               textSize={Math.round(13 * uiScale)}
               active={oneSong}
               onPress={handleToggleOneSong}
-              style={{ flex: 1.15, minWidth: controlMinWidth, height: secondaryControlHeight }}
+              innerStyle={{ paddingHorizontal: 6 }}
+              style={{ flex: 1.2, minWidth: controlMinWidth, height: secondaryControlHeight }}
             />
             <TvButton
               id="ktvShuffle"
@@ -789,7 +857,8 @@ export default memo(() => {
               textSize={Math.round(13 * uiScale)}
               disabled={tempPlayList.length < 2}
               onPress={handleShuffleQueue}
-              style={{ flex: 1, minWidth: controlMinWidth, height: secondaryControlHeight }}
+              innerStyle={{ paddingHorizontal: 6 }}
+              style={{ flex: 0.95, minWidth: controlMinWidth, height: secondaryControlHeight }}
             />
             <TvButton
               id="ktvSource"
@@ -799,7 +868,8 @@ export default memo(() => {
               textSize={Math.round(13 * uiScale)}
               disabled={switchingSource}
               onPress={handleSwitchSource}
-              style={{ flex: 1, minWidth: controlMinWidth, height: secondaryControlHeight }}
+              innerStyle={{ paddingHorizontal: 6 }}
+              style={{ flex: 0.85, minWidth: controlMinWidth, height: secondaryControlHeight }}
             />
           </View>
         </View>
@@ -822,22 +892,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     overflow: 'hidden',
-  },
-  ambientTop: {
-    position: 'absolute',
-    top: '-12%',
-    left: '-8%',
-    width: '46%',
-    height: '58%',
-    borderRadius: 999,
-  },
-  ambientBottom: {
-    position: 'absolute',
-    bottom: '-18%',
-    right: '-10%',
-    width: '50%',
-    height: '56%',
-    borderRadius: 999,
   },
   header: {
     flexDirection: 'row',
@@ -942,6 +996,37 @@ const styles = StyleSheet.create({
   },
   qrTitle: {
     fontWeight: '600',
+  },
+  playingQueueCard: {
+    alignSelf: 'stretch',
+    borderRadius: 16,
+    borderWidth: 1,
+    flexShrink: 0,
+    justifyContent: 'flex-start',
+    overflow: 'hidden',
+  },
+  playingQueueStrip: {
+    borderRadius: 16,
+    borderWidth: 1,
+    marginBottom: 8,
+    gap: 6,
+  },
+  queueTitle: {
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  playingQueueItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  playingQueueIndex: {
+    width: 16,
+    textAlign: 'center',
+    flexShrink: 0,
+  },
+  playingQueueInfo: {
+    flex: 1,
+    minWidth: 0,
   },
   playingQrStrip: {
     flexDirection: 'row',

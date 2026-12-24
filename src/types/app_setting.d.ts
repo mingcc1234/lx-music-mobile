@@ -504,7 +504,6 @@ declare global {
       /**
        * K歌模式自动切换伴奏
        */
-      'tv.ktvAutoInstrumental': boolean
 
       /**
        * KTV音效预设（低音增强、环绕、人声清晰度）

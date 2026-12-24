@@ -8,7 +8,6 @@ import { useTvMode } from '@/core/tv'
 import Vertical from './Vertical'
 import Horizontal from './Horizontal'
 import Car from './Car'
-import Tv from './Tv'
 import { navigations } from '@/navigation'
 import settingState from '@/store/setting/state'
 import { isCarBootLaunch } from '@/core/car'
@@ -36,13 +35,11 @@ export default ({ componentId }: Props) => {
   return (
     <PageContent>
       {
-        isTvMode && isHorizontalMode
-          ? <Tv componentId={componentId} />
-          : isCarMode && isHorizontalMode
-            ? <Car />
-            : isHorizontalMode
-              ? <Horizontal />
-              : <Vertical />
+        (isTvMode || isCarMode) && isHorizontalMode
+          ? <Car />
+          : isHorizontalMode
+            ? <Horizontal />
+            : <Vertical />
       }
     </PageContent>
   )

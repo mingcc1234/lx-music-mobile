@@ -15,7 +15,7 @@ import initCarSources from './carSources'
 import commonActions from '@/store/common/action'
 import settingState from '@/store/setting/state'
 import { checkUpdate } from '@/core/version'
-import { startBuiltinSourceSelfCheck } from '@/core/carSources'
+import { autoUpdateBuiltinSources, startBuiltinSourceSelfCheck } from '@/core/carSources'
 import { bootLog } from '@/utils/bootLog'
 import { cheatTip } from '@/utils/tools'
 
@@ -73,7 +73,9 @@ export default async() => {
   initTv()
   bootLog('Tv inited.')
 
-  void startBuiltinSourceSelfCheck()
+  void startBuiltinSourceSelfCheck().finally(() => {
+    void autoUpdateBuiltinSources()
+  })
 
   void initSync(setting)
   bootLog('Sync inited.')

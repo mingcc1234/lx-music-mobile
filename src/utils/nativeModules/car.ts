@@ -31,6 +31,9 @@ export interface BluetoothMusicState {
   // 以下为排查检测问题用的诊断字段
   btEnabled: boolean
   btProfiles: string
+  sdkInt: number
+  btBonded: number
+  audioFallback: boolean
   sinkPlaying: boolean
   hasSession: boolean
   sessionPlaying: boolean
@@ -115,6 +118,9 @@ const createEmptyBluetoothMusicState = (): BluetoothMusicState => ({
   packageName: '',
   btEnabled: false,
   btProfiles: '',
+  sdkInt: 0,
+  btBonded: 0,
+  audioFallback: false,
   sinkPlaying: false,
   hasSession: false,
   sessionPlaying: false,
@@ -140,6 +146,9 @@ const parseBluetoothMusicState = (state: Partial<BluetoothMusicState> | null | u
     packageName: typeof state?.packageName == 'string' ? state.packageName : '',
     btEnabled: !!state?.btEnabled,
     btProfiles: typeof state?.btProfiles == 'string' ? state.btProfiles : '',
+    sdkInt: typeof state?.sdkInt == 'number' ? state.sdkInt : 0,
+    btBonded: typeof state?.btBonded == 'number' ? state.btBonded : 0,
+    audioFallback: !!state?.audioFallback,
     sinkPlaying: !!state?.sinkPlaying,
     hasSession: !!state?.hasSession,
     sessionPlaying: !!state?.sessionPlaying,

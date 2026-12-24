@@ -8,6 +8,7 @@ import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
 import ModalContent from './ModalContent'
+import TvFocusable from '@/components/tv/TvFocusable'
 import { exitApp } from '@/utils/nativeModules/utils'
 import { updateSetting } from '@/core/common'
 import { checkUpdate } from '@/core/version'
@@ -142,14 +143,18 @@ const Footer = ({ componentId }: { componentId: string }) => {
           isAgreePact
             ? null
             : (
-                <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleRejct}>
-                  <Text color={theme['c-button-font']}>不接受</Text>
-                </Button>
+                <TvFocusable id="pactReject" onPress={handleRejct} style={styles.btnWrap}>
+                  <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleRejct}>
+                    <Text color={theme['c-button-font']}>不接受</Text>
+                  </Button>
+                </TvFocusable>
               )
         }
-        <Button disabled={confirmBtn.disabled} style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleConfirm}>
-          <Text color={theme['c-button-font']}>{confirmBtn.text}</Text>
-        </Button>
+        <TvFocusable id="pactConfirm" onPress={handleConfirm} disabled={confirmBtn.disabled} style={styles.btnWrap}>
+          <Button disabled={confirmBtn.disabled} style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleConfirm}>
+            <Text color={theme['c-button-font']}>{confirmBtn.text}</Text>
+          </Button>
+        </TvFocusable>
       </View>
     </>
   )
@@ -157,7 +162,7 @@ const Footer = ({ componentId }: { componentId: string }) => {
 
 const PactModal = ({ componentId }: { componentId: string }) => {
   return (
-    <ModalContent>
+    <ModalContent defaultId="pactConfirm">
       <Content />
       <Footer componentId={componentId} />
     </ModalContent>
@@ -209,15 +214,18 @@ const styles = createStyle({
     paddingLeft: 15,
     // paddingRight: 15,
   },
-  btn: {
+  btnWrap: {
     flex: 1,
+    marginRight: 15,
+  },
+  btn: {
+    width: '100%',
     paddingTop: 10,
     paddingBottom: 10,
     paddingLeft: 10,
     paddingRight: 10,
     alignItems: 'center',
     borderRadius: 4,
-    marginRight: 15,
   },
 })
 

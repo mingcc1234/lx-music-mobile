@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Animated, Easing, View, type ColorValue, type LayoutChangeEvent } from 'react-native'
 import { useLrcPlay, useLrcSet, type Line } from '@/plugins/lyric'
 import { useTextShadow, useTheme } from '@/store/theme/hook'
@@ -12,8 +12,9 @@ const FULL_BEFORE = 2
 const FULL_AFTER = 4
 // 可见区域上下各多渲染一行作为缓冲，使行进出可见区域时能平滑淡入淡出
 const BUFFER_LINES = 1
-const HIGHLIGHT_DURATION = 320
-const SHIFT_DURATION = 420
+// 动画时长尽量短，避免当前句出现/高亮有延迟感
+const HIGHLIGHT_DURATION = 180
+const SHIFT_DURATION = 180
 
 // 以当前行字号作为布局基准，通过 transform scale 缩放，避免切换时触发布局重排
 const MAIN_ACTIVE_SIZE = 30
@@ -101,7 +102,6 @@ const CarLyricLine = memo(({ index, text, extendedLyrics, state, fontScale, onLa
             transform: [{ scale: mainScale }],
           },
         ]}
-        numberOfLines={2}
         textBreakStrategy="simple"
       >{text}</Animated.Text>
       {
@@ -157,13 +157,14 @@ export default memo(({ lines: customLines, activeLine: customActiveLine, emptyTe
 
   const heightsRef = useRef(new Map<number, number>())
   const translateY = useRef(new Animated.Value(0)).current
-  const shiftAnimRef = useRef<Animated.CompositeAnimation | null>(null)
+  const animRef = useRef<Animated.CompositeAnimation | null>(null)
   const prevLinesRef = useRef<Line[]>(lines)
   const lyricKeyRef = useRef(0)
   // 歌词内容变化时更换行 key，避免复用上一首歌的动画状态
   if (prevLinesRef.current !== lines) {
     prevLinesRef.current = lines
     lyricKeyRef.current += 1
+    heightsRef.current.clear()
   }
   const lyricKey = lyricKeyRef.current
 
@@ -176,65 +177,110 @@ export default memo(({ lines: customLines, activeLine: customActiveLine, emptyTe
   const visibleAfter = lyricMode == 'single-line' ? 1 : FULL_AFTER
   const from = lines.length ? Math.max(activeLine - visibleBefore - BUFFER_LINES, 0) : 0
   const to = lines.length ? Math.min(activeLine + visibleAfter + BUFFER_LINES, lines.length - 1) : -1
+  const [containerHeight, setContainerHeight] = useState(0)
+  const [, setLayoutVersion] = useState(0)
 
-  const prevWindowRef = useRef({ from, to, activeLine, lyricMode, lyricKey })
+  const handleContainerLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
+    const height = nativeEvent.layout.height
+    setContainerHeight(prev => prev === height ? prev : height)
+  }, [])
+
+  const handleLineLayout = useCallback((index: number, height: number) => {
+    if (heightsRef.current.get(index) === height) return
+    heightsRef.current.set(index, height)
+    setLayoutVersion(v => v + 1)
+  }, [])
+
+  // 计算让当前句垂直居中所需的位移
+  let activeTop: number | null = 0
+  let activeHeight: number | null = null
+  if (lines.length && containerHeight > 0) {
+    for (let i = from; i < activeLine; i++) {
+      const height = heightsRef.current.get(i)
+      if (height == null) {
+        activeTop = null
+        break
+      }
+      activeTop += height
+    }
+    const height = heightsRef.current.get(activeLine)
+    activeHeight = height ?? null
+  }
+  const targetOffset = activeTop != null && activeHeight != null
+    ? containerHeight / 2 - (activeTop + activeHeight / 2)
+    : null
+
+  const prevWindowRef = useRef({ from, activeLine, lyricMode, lyricKey, offset: 0, hasOffset: false })
 
   useLayoutEffect(() => {
     const prev = prevWindowRef.current
-    prevWindowRef.current = { from, to, activeLine, lyricMode, lyricKey }
-    if (lyricKey != prev.lyricKey || lyricMode != prev.lyricMode) {
-      shiftAnimRef.current?.stop()
-      shiftAnimRef.current = null
-      translateY.stopAnimation()
-      translateY.setValue(0)
-      heightsRef.current.clear()
+    if (targetOffset == null) {
+      prevWindowRef.current = { ...prev, from, activeLine, lyricMode, lyricKey }
       return
     }
-    if (activeLine == prev.activeLine) return
-
-    // 顺序切到下一句时窗口整体上移一行，先补偿位移再动画回正，保证视觉连续
-    if (activeLine == prev.activeLine + 1 && from > prev.from) {
-      let shift = 0
-      for (let i = prev.from; i < from; i++) {
-        const height = heightsRef.current.get(i)
-        if (height != null) shift += height
-      }
-      if (shift > 0) {
-        shiftAnimRef.current?.stop()
-        translateY.stopAnimation((current) => {
-          translateY.setValue(current + shift)
-          const animation = Animated.timing(translateY, {
-            toValue: 0,
-            duration: SHIFT_DURATION,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: false,
-          })
-          shiftAnimRef.current = animation
-          animation.start(() => {
-            if (shiftAnimRef.current === animation) shiftAnimRef.current = null
-          })
-        })
-        return
-      }
+    const isNewLyric = lyricKey != prev.lyricKey || lyricMode != prev.lyricMode
+    if (isNewLyric) {
+      animRef.current?.stop()
+      animRef.current = null
+      translateY.stopAnimation()
+      translateY.setValue(targetOffset)
+      prevWindowRef.current = { from, activeLine, lyricMode, lyricKey, offset: targetOffset, hasOffset: true }
+      return
     }
-
-    // 跳转场景（拖动进度、切歌等）直接定位，不做滑动动画
-    shiftAnimRef.current?.stop()
-    shiftAnimRef.current = null
+    if (activeLine === prev.activeLine) {
+      if (!prev.hasOffset || Math.abs(targetOffset - prev.offset) >= 0.5) {
+        animRef.current?.stop()
+        animRef.current = null
+        translateY.stopAnimation()
+        translateY.setValue(targetOffset)
+      }
+      prevWindowRef.current = { from, activeLine, lyricMode, lyricKey, offset: targetOffset, hasOffset: true }
+      return
+    }
+    // 顺序切句时从新句原来的屏幕位置滚动到居中位置；跳转场景直接定位
+    const isSequential = activeLine === prev.activeLine + 1 || activeLine === prev.activeLine - 1
+    const sumHeights = (start: number, end: number): number | null => {
+      let total = 0
+      for (let i = start; i < end; i++) {
+        const height = heightsRef.current.get(i)
+        if (height == null) return null
+        total += height
+      }
+      return total
+    }
+    let startOffset = targetOffset
+    if (isSequential && prev.hasOffset) {
+      const oldTop = sumHeights(prev.from, activeLine)
+      const newTop = sumHeights(from, activeLine)
+      if (oldTop != null && newTop != null) startOffset = prev.offset + oldTop - newTop
+    }
+    animRef.current?.stop()
     translateY.stopAnimation()
-    translateY.setValue(0)
-  }, [activeLine, from, to, lyricMode, lyricKey, translateY])
+    if (Math.abs(startOffset - targetOffset) < 0.5) {
+      translateY.setValue(targetOffset)
+      prevWindowRef.current = { from, activeLine, lyricMode, lyricKey, offset: targetOffset, hasOffset: true }
+      return
+    }
+    translateY.setValue(startOffset)
+    const animation = Animated.timing(translateY, {
+      toValue: targetOffset,
+      duration: SHIFT_DURATION,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    })
+    animRef.current = animation
+    animation.start(() => {
+      if (animRef.current === animation) animRef.current = null
+    })
+    prevWindowRef.current = { from, activeLine, lyricMode, lyricKey, offset: targetOffset, hasOffset: true }
+  }, [targetOffset, activeLine, from, lyricMode, lyricKey, translateY])
 
   useEffect(() => {
     return () => {
-      shiftAnimRef.current?.stop()
+      animRef.current?.stop()
       translateY.stopAnimation()
     }
   }, [translateY])
-
-  const handleLineLayout = useCallback((index: number, height: number) => {
-    heightsRef.current.set(index, height)
-  }, [])
 
   if (lyricMode == 'off') return null
 
@@ -264,7 +310,7 @@ export default memo(({ lines: customLines, activeLine: customActiveLine, emptyTe
   }
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} onLayout={handleContainerLayout}>
       <Animated.View style={{ ...styles.content, transform: [{ translateY }] }}>
         {items}
       </Animated.View>
@@ -275,7 +321,6 @@ export default memo(({ lines: customLines, activeLine: customActiveLine, emptyTe
 const styles = createStyle({
   container: {
     flex: 1,
-    justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 24,
     overflow: 'hidden',

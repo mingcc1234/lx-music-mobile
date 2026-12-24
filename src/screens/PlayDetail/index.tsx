@@ -8,7 +8,6 @@ import { useSettingValue } from '@/store/setting/hook'
 import Vertical from './Vertical'
 import Horizontal from './Horizontal'
 import Car from './Car'
-import Tv from './Tv'
 import Ktv from './Ktv'
 import PageContent from '@/components/PageContent'
 import StatusBar from '@/components/common/StatusBar'
@@ -32,9 +31,7 @@ export default ({ componentId }: { componentId: string }) => {
       {
         ktvMode
           ? <Ktv />
-          : isTvMode && isHorizontalMode
-            ? <Tv componentId={componentId} />
-            : isCarMode && isHorizontalMode
+          : (isTvMode || isCarMode) && isHorizontalMode
               ? <Car componentId={componentId} />
               : isHorizontalMode
                 ? <Horizontal componentId={componentId} />
