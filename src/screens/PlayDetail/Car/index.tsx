@@ -97,7 +97,8 @@ export default memo(({ componentId }: { componentId: string }) => {
     return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
   })
   const phoneMusic = usePhoneMusicPlayback()
-  const isPhoneMode = phoneMusic.active
+  // 本机音乐播放时保持本机界面与控制，手机蓝牙音乐仅在本机暂停时接管显示
+  const isPhoneMode = phoneMusic.active && !isPlay
   const instrumentalActive = isAccompanimentName(musicInfo.name)
 
   useEffect(() => {

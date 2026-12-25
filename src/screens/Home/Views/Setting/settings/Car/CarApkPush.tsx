@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 
 import { Keyboard, StyleSheet, TextInput, View } from 'react-native'
 import SubTitle from '../../components/SubTitle'
@@ -7,8 +7,9 @@ import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { toast } from '@/utils/tools'
+import { sizeFormate } from '@/utils'
 import { setSpText } from '@/utils/pixelRatio'
-import { discoverApkReceivers, uploadApkToCar } from '@/utils/nativeModules/car'
+import { discoverApkReceivers, getPushApkInfo, uploadApkToCar, type PushedApkInfo } from '@/utils/nativeModules/car'
 
 const APK_RECEIVE_PORT = 8766
 
@@ -32,6 +33,11 @@ export default memo(() => {
   const [address, setAddress] = useState('')
   const [busy, setBusy] = useState(false)
   const [statusText, setStatusText] = useState('')
+  const [apkInfo, setApkInfo] = useState<PushedApkInfo | null>(null)
+
+  useEffect(() => {
+    void getPushApkInfo().then(setApkInfo)
+  }, [])
 
   const handlePush = async() => {
     if (busy) return
@@ -56,8 +62,17 @@ export default memo(() => {
       }
       const targetAddress = `${target.host}:${target.port}`
       setStatusText(t('car_apk_push_uploading', { address: targetAddress }))
-      if (!await uploadApkToCar(target.host, target.port)) throw new Error('APK upload failed')
-      toast(t('car_apk_push_success'), 'long')
+      const pushedInfo = await uploadApkToCar(target.host, target.port)
+      if (!pushedInfo) throw new Error('APK upload failed')
+      setApkInfo(pushedInfo)
+      if (pushedInfo.versionName) {
+        toast(t('car_apk_push_success_version', {
+          version: pushedInfo.versionName,
+          code: pushedInfo.versionCode,
+        }), 'long')
+      } else {
+        toast(t('car_apk_push_success'), 'long')
+      }
     } catch (err) {
       console.log(err)
       toast(t('car_apk_push_failed'), 'long')
@@ -70,6 +85,19 @@ export default memo(() => {
   return (
     <SubTitle title={t('setting_car_apk_push')}>
       <Text size={13} color={theme['c-font-label']} style={styles.desc}>{t('setting_car_apk_push_desc')}</Text>
+      {
+        apkInfo
+          ? (
+              <Text size={13} color={theme['c-primary']} style={styles.currentVersion}>
+                {t('car_apk_push_current_version', {
+                  version: apkInfo.versionName || '-',
+                  code: apkInfo.versionCode,
+                  size: sizeFormate(apkInfo.size),
+                })}
+              </Text>
+            )
+          : null
+      }
       <TextInput
         value={address}
         editable={!busy}
@@ -104,6 +132,9 @@ export default memo(() => {
 
 const styles = StyleSheet.create({
   desc: {
+    marginBottom: 8,
+  },
+  currentVersion: {
     marginBottom: 8,
   },
   input: {

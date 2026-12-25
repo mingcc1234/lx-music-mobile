@@ -30,8 +30,6 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- 车机打开蓝牙音乐应用后切回本应用界面 -->
-    <uses-permission android:name="android.permission.REORDER_TASKS" />
     <!-- Shizuku：通过 ADB shell 权限执行 cmd wifi start-softap 自动开启热点 -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 

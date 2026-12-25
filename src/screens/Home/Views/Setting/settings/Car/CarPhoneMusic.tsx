@@ -4,15 +4,13 @@ import { AppState, View } from 'react-native'
 import SubTitle from '../../components/SubTitle'
 import Button from '@/components/common/Button'
 import Text from '@/components/common/Text'
-import { createStyle, toast } from '@/utils/tools'
+import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { useIsPlay } from '@/store/player/hook'
-import { useSettingValue } from '@/store/setting/hook'
 import {
   getBluetoothMusicState,
   isPhoneMusicAccessEnabled,
-  openBluetoothMusicApp,
   openPhoneMusicAccessSettings,
   type BluetoothMusicState,
 } from '@/utils/nativeModules/car'
@@ -45,8 +43,6 @@ export default memo(() => {
   const t = useI18n()
   const theme = useTheme()
   const isPlay = useIsPlay()
-  const bluetoothMusicApp = useSettingValue('car.bluetoothMusicApp')
-  const bluetoothMusicActivity = useSettingValue('car.bluetoothMusicActivity')
   const [enabled, setEnabled] = useState(false)
   const [debugState, setDebugState] = useState<BluetoothMusicState | null>(null)
 
@@ -78,16 +74,6 @@ export default memo(() => {
       clearInterval(timer)
     }
   }, [isPlay])
-
-  const handleTestOpen = useCallback(() => {
-    void openBluetoothMusicApp(bluetoothMusicApp, bluetoothMusicActivity).then((pkg) => {
-      if (pkg) {
-        toast(t('car_phone_music_debug_opened', { pkg }), 'long')
-      } else {
-        toast(t('car_phone_music_debug_not_found'), 'long')
-      }
-    })
-  }, [t, bluetoothMusicApp, bluetoothMusicActivity])
 
   const yes = t('car_phone_music_debug_yes')
   const no = t('car_phone_music_debug_no')
@@ -161,14 +147,6 @@ export default memo(() => {
             )
           : null
       }
-      <View style={styles.btnWrap}>
-        <Button
-          style={{ ...styles.btn, backgroundColor: theme['c-primary-background'] }}
-          onPress={handleTestOpen}
-        >
-          <Text size={15} color={theme['c-primary-font']}>{t('car_phone_music_debug_open_btn')}</Text>
-        </Button>
-      </View>
     </SubTitle>
   )
 })

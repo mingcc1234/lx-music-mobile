@@ -84,8 +84,22 @@ export interface ApkReceivedEvent {
   size: number
 }
 
+export interface AppVersionInfo {
+  versionName: string
+  versionCode: number
+  apkSize: number
+  lastUpdateTime: number
+}
+
+export interface PushedApkInfo {
+  versionName: string
+  versionCode: number
+  size: number
+}
+
 interface CarNativeModule {
   getCarInfo: () => Promise<CarInfo>
+  getAppVersionInfo: () => Promise<AppVersionInfo | null>
   consumePendingBootLaunch: () => Promise<boolean>
   getBluetoothMusicState: (ownPlaying: boolean) => Promise<BluetoothMusicState>
   sendPhoneMusicCommand: (command: PhoneMusicCommand) => Promise<boolean>
@@ -100,7 +114,8 @@ interface CarNativeModule {
   startApkReceive: () => Promise<number>
   stopApkReceive: () => Promise<boolean>
   discoverApkReceivers: () => Promise<ApkShareServer[]>
-  uploadApkToCar: (host: string, port: number) => Promise<boolean>
+  getPushApkInfo: () => Promise<PushedApkInfo | null>
+  uploadApkToCar: (host: string, port: number) => Promise<PushedApkInfo | boolean>
   setAutoStart: (enabled: boolean) => Promise<boolean>
   setHotspotEnabled: (enabled: boolean) => Promise<HotspotEnableResult>
   openHotspotSettings: (requestWriteSettings: boolean) => Promise<HotspotSettingsPage>
@@ -122,6 +137,22 @@ export const getCarInfo = async(): Promise<CarInfo | null> => {
   if (typeof CarModule?.getCarInfo != 'function') return null
   try {
     return await CarModule.getCarInfo()
+  } catch {
+    return null
+  }
+}
+
+export const getAppVersionInfo = async(): Promise<AppVersionInfo | null> => {
+  if (typeof CarModule?.getAppVersionInfo != 'function') return null
+  try {
+    const info = await CarModule.getAppVersionInfo()
+    if (!info) return null
+    return {
+      versionName: typeof info.versionName == 'string' ? info.versionName : '',
+      versionCode: typeof info.versionCode == 'number' ? info.versionCode : 0,
+      apkSize: typeof info.apkSize == 'number' ? info.apkSize : 0,
+      lastUpdateTime: typeof info.lastUpdateTime == 'number' ? info.lastUpdateTime : 0,
+    }
   } catch {
     return null
   }
@@ -314,16 +345,35 @@ export const stopApkReceive = async(): Promise<void> => {
   } catch {}
 }
 
-export const uploadApkToCar = async(host: string, port: number): Promise<boolean> => {
+const parsePushedApkInfo = (info: Partial<PushedApkInfo> | null | undefined): PushedApkInfo => ({
+  versionName: typeof info?.versionName == 'string' ? info.versionName : '',
+  versionCode: typeof info?.versionCode == 'number' ? info.versionCode : 0,
+  size: typeof info?.size == 'number' ? info.size : 0,
+})
+
+export const getPushApkInfo = async(): Promise<PushedApkInfo | null> => {
+  if (typeof CarModule?.getPushApkInfo != 'function') return null
+  try {
+    const info = await CarModule.getPushApkInfo()
+    return info ? parsePushedApkInfo(info) : null
+  } catch {
+    return null
+  }
+}
+
+export const uploadApkToCar = async(host: string, port: number): Promise<PushedApkInfo | null> => {
   if (typeof CarModule?.uploadApkToCar != 'function') {
     console.warn('CarModule.uploadApkToCar is unavailable, please reinstall the latest APK')
-    return false
+    return null
   }
   try {
-    return !!(await CarModule.uploadApkToCar(host, port))
+    const result = await CarModule.uploadApkToCar(host, port)
+    if (!result) return null
+    if (typeof result == 'object') return parsePushedApkInfo(result)
+    return { versionName: '', versionCode: 0, size: 0 }
   } catch (err) {
     console.warn('uploadApkToCar failed:', err)
-    return false
+    return null
   }
 }
 

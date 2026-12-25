@@ -9,9 +9,12 @@ import { getCurrentTrackId } from './playList'
 import { pause, play, playNext, playPrev } from '@/core/player/player'
 import { seekBy } from '@/core/player/progress'
 import { isPhoneMusicActive, sendPhoneMusicCommand } from '@/core/phoneMusic'
+import playerState from '@/store/player/state'
+
+const isPhoneMusicControlling = () => isPhoneMusicActive() && !playerState.isPlay
 
 const forwardRemoteCommandToPhone = (command: 'play' | 'pause' | 'toggle' | 'next' | 'prev') => {
-  if (!isPhoneMusicActive()) return false
+  if (!isPhoneMusicControlling()) return false
   void sendPhoneMusicCommand(command)
   return true
 }
@@ -85,18 +88,18 @@ const registerPlaybackService = async() => {
   })
 
   TrackPlayer.addEventListener(TPEvent.RemoteSeek, async({ position }) => {
-    if (isPhoneMusicActive()) return
+    if (isPhoneMusicControlling()) return
     global.app_event.setProgress(position as number)
   })
 
   TrackPlayer.addEventListener(TPEvent.RemoteJumpForward, (data: unknown) => {
-    if (isPhoneMusicActive()) return
+    if (isPhoneMusicControlling()) return
     const interval = (data as { interval?: unknown } | null)?.interval
     seekBy(typeof interval == 'number' ? interval : 10)
   })
 
   TrackPlayer.addEventListener(TPEvent.RemoteJumpBackward, (data: unknown) => {
-    if (isPhoneMusicActive()) return
+    if (isPhoneMusicControlling()) return
     const interval = (data as { interval?: unknown } | null)?.interval
     seekBy(typeof interval == 'number' ? -interval : -10)
   })

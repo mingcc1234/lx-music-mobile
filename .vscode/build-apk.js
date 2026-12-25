@@ -68,6 +68,33 @@ const findAndroidSdk = () => {
   return candidates.find(dir => dir && exists(path.join(dir, 'platform-tools'))) || candidates.find(dir => dir && exists(dir)) || ''
 }
 
+const bumpVersion = () => {
+  const pkgPath = path.join(rootDir, 'package.json')
+  let content = fs.readFileSync(pkgPath, 'utf8')
+
+  const codeMatched = /"versionCode"\s*:\s*(\d+)/.exec(content)
+  if (codeMatched) {
+    const current = Number(codeMatched[1])
+    const next = current + 1
+    content = content.replace(/("versionCode"\s*:\s*)\d+/, `$1${next}`)
+    console.log(`版本号自动递增：${current} -> ${next}`)
+  } else {
+    console.warn('未在 package.json 中找到 versionCode，跳过版本号自增')
+  }
+
+  const versionMatched = /"version"\s*:\s*"(\d+)\.(\d+)\.(\d+)([^"]*)"/.exec(content)
+  if (versionMatched) {
+    const current = `${versionMatched[1]}.${versionMatched[2]}.${versionMatched[3]}${versionMatched[4]}`
+    const next = `${versionMatched[1]}.${versionMatched[2]}.${Number(versionMatched[3]) + 1}${versionMatched[4]}`
+    content = content.replace(/("version"\s*:\s*")[^"]+(")/, `$1${next}$2`)
+    console.log(`版本名自动递增：${current} -> ${next}`)
+  } else {
+    console.warn('未在 package.json 中找到版本名，跳过版本名自增')
+  }
+
+  fs.writeFileSync(pkgPath, content, 'utf8')
+}
+
 const javaHome = findJavaHome()
 if (!javaHome) {
   console.error('未找到 JDK，请安装 JDK 17 或配置 JAVA_HOME')
@@ -81,6 +108,13 @@ if (!sdkDir) {
 
 console.log(`使用 JDK: ${javaHome}`)
 console.log(`使用 Android SDK: ${sdkDir}`)
+
+try {
+  bumpVersion()
+} catch (err) {
+  console.error('版本信息自动递增失败：', err)
+  process.exit(1)
+}
 
 const env = { ...process.env }
 // 清掉 VS Code 调试注入的环境变量，避免 Gradle 子进程附着调试器输出 "Debugger attached."

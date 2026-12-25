@@ -2,6 +2,8 @@ import { compareVer } from '@/utils'
 import { downloadNewVersion, getVersionInfo } from '@/utils/version'
 import versionActions from '@/store/version/action'
 import versionState, { type InitState } from '@/store/version/state'
+import settingState from '@/store/setting/state'
+import { getAppVersionInfo } from '@/utils/nativeModules/car'
 import { getIgnoreVersion, getIgnoreVersionFailTipTime, saveIgnoreVersion, saveIgnoreVersionFailTipTime } from '@/utils/data'
 import { showVersionModal } from '@/navigation'
 import { Navigation } from 'react-native-navigation'
@@ -23,11 +25,14 @@ export const checkUpdate = async() => {
   versionActions.setVersionInfo({ status: 'checking' })
   let versionInfo: InitState['versionInfo'] = { ...versionState.versionInfo }
   try {
-    const { version, desc, history } = await getVersionInfo()
+    const { version, desc, history, versionCode, apkUrl, apkSize } = await getVersionInfo(settingState.setting['version.updateUrl'])
     versionInfo.newVersion = {
       version,
       desc,
       history,
+      versionCode,
+      apkUrl,
+      apkSize,
     }
   } catch (err) {
     versionInfo.newVersion = {
@@ -47,9 +52,30 @@ export const checkUpdate = async() => {
   } else {
     versionInfo.status = 'idle'
     versionInfo.isUnknown = false
-    if (compareVer(versionInfo.version, versionInfo.newVersion.version) != -1) {
-      versionInfo.isLatest = true
+    let isLatest = compareVer(versionInfo.version, versionInfo.newVersion.version) != -1
+    // 自定义更新地址可能提供同版本名的新构建包，此时通过 versionCode / 安装包大小判断是否为不同的更新包
+    const targetVersionCode = versionInfo.newVersion.versionCode ?? 0
+    const targetApkSize = versionInfo.newVersion.apkSize ?? 0
+    if (isLatest && (targetVersionCode > 0 || targetApkSize > 0)) {
+      const appInfo = await getAppVersionInfo()
+      if (appInfo) {
+        const currentVersionCode = appInfo.versionCode || 0
+        if (targetVersionCode > 0 && currentVersionCode > 0) {
+          if (targetVersionCode > currentVersionCode) {
+            isLatest = false
+          } else if (
+            targetVersionCode == currentVersionCode &&
+            targetApkSize > 0 && appInfo.apkSize > 0 &&
+            targetApkSize != appInfo.apkSize
+          ) {
+            isLatest = false
+          }
+        } else if (targetApkSize > 0 && appInfo.apkSize > 0 && targetApkSize != appInfo.apkSize) {
+          isLatest = false
+        }
+      }
     }
+    versionInfo.isLatest = isLatest
   }
 
   versionActions.setVersionInfo(versionInfo)
@@ -72,10 +98,11 @@ export const downloadUpdate = () => {
   versionActions.setVersionInfo({ status: 'downloading' })
   versionActions.setProgress({ total: 0, current: 0 })
 
-  downloadNewVersion(versionState.versionInfo.newVersion!.version, (total: number, current: number) => {
+  const newVersion = versionState.versionInfo.newVersion!
+  downloadNewVersion(newVersion.version, (total: number, current: number) => {
     // console.log(total, current)
     versionActions.setProgress({ total, current })
-  }).then(() => {
+  }, newVersion.apkUrl).then(() => {
     versionActions.setVersionInfo({ status: 'downloaded' })
   }).catch(() => {
     versionActions.setVersionInfo({ status: 'error' })

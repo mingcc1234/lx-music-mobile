@@ -5,7 +5,6 @@ import {
   onApkReceived,
   onPhoneMusicStateChanged,
   onRemoteCommand,
-  openBluetoothMusicApp as nativeOpenBluetoothMusicApp,
   openHotspotSettings,
   requestShizukuPermission,
   setAutoStart,
@@ -48,15 +47,7 @@ let bluetoothMusicCheckTimer: number | null = null
 let bluetoothWatcherTimer: number | null = null
 let bluetoothConnected = false
 let bluetoothCheckBusy = false
-// 本应用因手机蓝牙音乐播放而自动暂停，手机音乐停止后需要恢复
-let pausedByPhoneMusic = false
-// 蓝牙连接时手机正在播放音乐，延后到手机音乐停止后再自动续播
-let resumeAfterPhoneMusicStops = false
-// 上一次检测时本播放器是否正在播放
-let wasOwnPlaying = false
 let phoneMusicAccessTipShown = false
-// 单次手机播放期间只自动打开一次车机蓝牙音乐应用
-let bluetoothAppOpenedForPhoneMusic = false
 
 const stopBluetoothMusicCheck = () => {
   if (bluetoothMusicCheckTimer != null) {
@@ -64,41 +55,12 @@ const stopBluetoothMusicCheck = () => {
     bluetoothMusicCheckTimer = null
   }
   bluetoothConnected = false
-  pausedByPhoneMusic = false
-  resumeAfterPhoneMusicStops = false
-  wasOwnPlaying = false
-  bluetoothAppOpenedForPhoneMusic = false
   resetPhoneMusicState()
 }
 
 const canAutoPlayOwnMusic = () => {
   return !playerState.isPlay && !!playerState.playMusicInfo.musicInfo &&
     settingState.setting['car.autoResumeOnBluetooth']
-}
-
-const applyBluetoothMusicState = async(phonePlaying: boolean, isConnectCheck: boolean) => {
-  if (phonePlaying) {
-    if (playerState.isPlay) {
-      pausedByPhoneMusic = true
-      resumeAfterPhoneMusicStops = false
-      await pause()
-    } else if (wasOwnPlaying) {
-      // 本播放器因音频焦点被手机音乐抢占而暂停，手机音乐停止后需要恢复
-      pausedByPhoneMusic = true
-    } else if (isConnectCheck && canAutoPlayOwnMusic()) {
-      resumeAfterPhoneMusicStops = true
-    }
-    return
-  }
-  if (isConnectCheck) {
-    if (canAutoPlayOwnMusic()) play()
-    return
-  }
-  if (!pausedByPhoneMusic && !resumeAfterPhoneMusicStops) return
-  const shouldResume = pausedByPhoneMusic || canAutoPlayOwnMusic()
-  pausedByPhoneMusic = false
-  resumeAfterPhoneMusicStops = false
-  if (shouldResume && !playerState.isPlay) play()
 }
 
 const checkBluetoothMusicState = async(isConnectCheck = false) => {
@@ -112,30 +74,13 @@ const checkBluetoothMusicState = async(isConnectCheck = false) => {
   try {
     const state = await getBluetoothMusicState(playerState.isPlay)
     if (!bluetoothConnected || !isCarModeActive()) return
-    if (!state.connected) {
-      updatePhoneMusicFromNative(state)
-      await applyBluetoothMusicState(false, isConnectCheck)
-      bluetoothAppOpenedForPhoneMusic = false
-      wasOwnPlaying = playerState.isPlay
-      return
-    }
     updatePhoneMusicFromNative(state)
     if (state.phonePlaying && !state.listenerEnabled && !phoneMusicAccessTipShown) {
       phoneMusicAccessTipShown = true
       toast(global.i18n.t('car_phone_music_access_denied'), 'long')
     }
-    await applyBluetoothMusicState(state.phonePlaying, isConnectCheck)
-    if (state.phonePlaying) {
-      // 同一次蓝牙连接期间只自动打开一次车机蓝牙音乐应用，避免暂停后继续播放时反复跳出切回
-      if (!bluetoothAppOpenedForPhoneMusic && AppState.currentState == 'active') {
-        bluetoothAppOpenedForPhoneMusic = true
-        void nativeOpenBluetoothMusicApp(
-          settingState.setting['car.bluetoothMusicApp'] || '',
-          settingState.setting['car.bluetoothMusicActivity'] || '',
-        )
-      }
-    }
-    wasOwnPlaying = playerState.isPlay
+    // 手机蓝牙音乐播放时不再暂停本机音乐，两者共存；连接蓝牙时按设置自动续播本机音乐
+    if (isConnectCheck && canAutoPlayOwnMusic()) play()
   } catch {} finally {
     resetBusy()
   }
@@ -178,7 +123,7 @@ const changeVolume = (delta: number) => {
 }
 
 const handleRemoteCommand = (command: string) => {
-  if (isPhoneMusicActive()) {
+  if (isPhoneMusicActive() && !playerState.isPlay) {
     switch (command) {
       case 'play':
       case 'pause':
@@ -329,7 +274,7 @@ const announceMusic = () => {
 
 let lastPhoneMusicAnnounceKey = ''
 const announcePhoneMusic = () => {
-  if (!phoneMusicState.active || !phoneMusicState.title) {
+  if (playerState.isPlay || !phoneMusicState.active || !phoneMusicState.title) {
     lastPhoneMusicAnnounceKey = ''
     return
   }
@@ -342,7 +287,7 @@ const announcePhoneMusic = () => {
 
 /**
  * 车机模式系统集成：开机自启同步、蓝牙连接/断开时的自动续播与暂停、局域网手机遥控与自动热点、TTS 语音播报
- * 手机蓝牙连接车机后，手机播放音乐时暂停本播放器让出音频，手机未播放音乐时播放本播放器音乐
+ * 手机蓝牙音乐与本应用音乐可同时播放（两者共存），不会因手机播放音乐而暂停本机音乐
  */
 export default async() => {
   onApkReceived(({ path }) => {

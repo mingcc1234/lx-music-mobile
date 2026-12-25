@@ -77,6 +77,11 @@ declare global {
       'common.alwaysKeepStatusbarHeight': boolean
 
       /**
+       * 自定义软件更新地址（局域网分享地址或 version.json 地址，留空使用默认更新源）
+       */
+      'version.updateUrl': string
+
+      /**
        * 主题id
        */
       'theme.id': string

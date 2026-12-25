@@ -1,6 +1,5 @@
 package cn.toside.music.mobile.car;
 
-import android.app.ActivityManager;
 import android.app.NotificationManager;
 import android.bluetooth.BluetoothA2dp;
 import android.bluetooth.BluetoothAdapter;
@@ -48,8 +47,6 @@ import com.facebook.react.bridge.ReactMethod;
 import com.facebook.react.bridge.WritableArray;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.modules.core.DeviceEventManagerModule;
-
-import cn.toside.music.mobile.MainActivity;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -117,8 +114,6 @@ public class CarModule extends ReactContextBaseJavaModule {
   private static final int A2DP_SINK_STATE_PLAYING = 10;
   private static final long TTS_INIT_TIMEOUT = 5000;
   private static final long TTS_RETRY_INTERVAL = 10000;
-  // 打开车机蓝牙音乐应用后，稍等其接管音频通道再切回本应用界面
-  private static final long BLUETOOTH_APP_RETURN_DELAY = 2000;
 
   private static CarModule instance;
   private final ReactApplicationContext reactContext;
@@ -711,6 +706,76 @@ public class CarModule extends ReactContextBaseJavaModule {
   }
 
   /**
+   * 选择要推送到车机的安装包：优先使用已下载待安装的新版缓存包，没有则使用当前已安装的安装包
+   */
+  private File pickLatestApkForPush() {
+    File installedFile = new File(reactContext.getApplicationInfo().sourceDir);
+    File best = installedFile.exists() ? installedFile : null;
+    long bestVersionCode = best != null ? getAppVersionCode() : -1;
+    File[] candidates = new File[] {
+      new File(reactContext.getCacheDir(), "lx-music-mobile.apk"),
+    };
+    PackageManager pm = reactContext.getPackageManager();
+    String ownPackage = reactContext.getPackageName();
+    for (File candidate : candidates) {
+      if (candidate == null || !candidate.exists() || candidate.length() <= 0) continue;
+      if (best != null && candidate.getAbsolutePath().equals(best.getAbsolutePath())) continue;
+      try {
+        PackageInfo info = pm.getPackageArchiveInfo(candidate.getAbsolutePath(), 0);
+        if (info == null || info.packageName == null || !info.packageName.equals(ownPackage)) continue;
+        long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? info.getLongVersionCode() : info.versionCode;
+        if (best == null || versionCode > bestVersionCode) {
+          best = candidate;
+          bestVersionCode = versionCode;
+        }
+      } catch (Exception ignored) {
+      }
+    }
+    return best;
+  }
+
+  private WritableMap buildPushApkInfo(File apkFile) {
+    WritableMap map = Arguments.createMap();
+    String versionName = "";
+    long versionCode = 0;
+    try {
+      PackageInfo installed = reactContext.getPackageManager().getPackageInfo(reactContext.getPackageName(), 0);
+      versionName = installed.versionName == null ? "" : installed.versionName;
+      versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? installed.getLongVersionCode() : installed.versionCode;
+      File installedFile = new File(reactContext.getApplicationInfo().sourceDir);
+      if (!apkFile.getAbsolutePath().equals(installedFile.getAbsolutePath())) {
+        PackageInfo archive = reactContext.getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+        if (archive != null) {
+          if (archive.versionName != null) versionName = archive.versionName;
+          versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? archive.getLongVersionCode() : archive.versionCode;
+        }
+      }
+    } catch (Exception ignored) {
+    }
+    map.putString("versionName", versionName);
+    map.putDouble("versionCode", (double) versionCode);
+    map.putDouble("size", (double) apkFile.length());
+    return map;
+  }
+
+  /**
+   * 获取将推送到车机的安装包版本信息（用于界面展示与推送结果提示）
+   */
+  @ReactMethod
+  public void getPushApkInfo(Promise promise) {
+    try {
+      File apkFile = pickLatestApkForPush();
+      if (apkFile == null) {
+        promise.resolve(null);
+        return;
+      }
+      promise.resolve(buildPushApkInfo(apkFile));
+    } catch (Exception e) {
+      promise.resolve(null);
+    }
+  }
+
+  /**
    * 手机端主动推送安装包到车机
    */
   @ReactMethod
@@ -720,11 +785,13 @@ public class CarModule extends ReactContextBaseJavaModule {
       public void run() {
         HttpURLConnection connection = null;
         try {
-          File apkFile = new File(reactContext.getApplicationInfo().sourceDir);
-          if (!apkFile.exists()) {
+          File apkFile = pickLatestApkForPush();
+          if (apkFile == null || !apkFile.exists()) {
             promise.reject("CAR_APK_UPLOAD_ERROR", "APK not found");
             return;
           }
+          WritableMap pushInfo = buildPushApkInfo(apkFile);
+          String versionName = pushInfo.getString("versionName");
           URL url = new URL("http://" + host + ":" + port + "/upload-apk");
           connection = (HttpURLConnection) url.openConnection();
           connection.setRequestMethod("POST");
@@ -733,7 +800,7 @@ public class CarModule extends ReactContextBaseJavaModule {
           connection.setDoOutput(true);
           connection.setFixedLengthStreamingMode(apkFile.length());
           connection.setRequestProperty("Content-Type", "application/vnd.android.package-archive");
-          connection.setRequestProperty("X-Lx-Version", getAppVersionName());
+          connection.setRequestProperty("X-Lx-Version", versionName == null ? "" : versionName);
           FileInputStream in = new FileInputStream(apkFile);
           OutputStream out = connection.getOutputStream();
           try {
@@ -752,7 +819,7 @@ public class CarModule extends ReactContextBaseJavaModule {
             }
           }
           int code = connection.getResponseCode();
-          if (code >= 200 && code < 300) promise.resolve(true);
+          if (code >= 200 && code < 300) promise.resolve(pushInfo);
           else promise.reject("CAR_APK_UPLOAD_ERROR", "HTTP " + code);
         } catch (Exception e) {
           try {
@@ -908,8 +975,7 @@ public class CarModule extends ReactContextBaseJavaModule {
   }
 
   /**
-   * 检测到手机播放音乐后，自动打开车机上的蓝牙音乐应用，
-   * 短暂停留让车机切换到蓝牙音频通道后再切回本应用界面。
+   * 打开车机上的蓝牙音乐应用（用户在播放页点击打开蓝牙音乐按钮时调用），打开后停留在该应用，不自动切回本应用。
    * preferredPackage 非空时优先打开用户自选的车机蓝牙音乐应用，
    * preferredActivity 非空时优先打开该应用内用户选定的页面。
    * 返回被打开的蓝牙音乐应用包名，找不到可启动的应用时返回空字符串。
@@ -928,18 +994,38 @@ public class CarModule extends ReactContextBaseJavaModule {
             promise.resolve("");
             return;
           }
-          mainHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-              bringAppToFront();
-            }
-          }, BLUETOOTH_APP_RETURN_DELAY);
           promise.resolve(target.packageName);
         } catch (Exception e) {
           promise.resolve("");
         }
       }
     });
+  }
+
+  /**
+   * 获取当前应用版本信息（版本名、版本号、安装包大小、更新时间），供自定义更新地址比较同版本名的新构建包
+   */
+  @ReactMethod
+  public void getAppVersionInfo(Promise promise) {
+    try {
+      PackageInfo info = reactContext.getPackageManager().getPackageInfo(reactContext.getPackageName(), 0);
+      long apkSize = 0;
+      try {
+        if (info.applicationInfo != null && info.applicationInfo.sourceDir != null) {
+          File apkFile = new File(info.applicationInfo.sourceDir);
+          if (apkFile.exists()) apkSize = apkFile.length();
+        }
+      } catch (Exception ignored) {
+      }
+      WritableMap map = Arguments.createMap();
+      map.putString("versionName", info.versionName == null ? "" : info.versionName);
+      map.putDouble("versionCode", (double) getAppVersionCode());
+      map.putDouble("apkSize", (double) apkSize);
+      map.putDouble("lastUpdateTime", (double) info.lastUpdateTime);
+      promise.resolve(map);
+    } catch (Exception e) {
+      promise.resolve(null);
+    }
   }
 
   /**
@@ -1373,28 +1459,6 @@ public class CarModule extends ReactContextBaseJavaModule {
     cachedBtAppCandidates = builder.toString();
     cachedBtAppCandidatesAt = now;
     return cachedBtAppCandidates;
-  }
-
-  private boolean bringAppToFront() {
-    try {
-      ActivityManager activityManager = (ActivityManager) reactContext.getSystemService(Context.ACTIVITY_SERVICE);
-      if (activityManager != null) {
-        List<ActivityManager.AppTask> tasks = activityManager.getAppTasks();
-        if (tasks != null && !tasks.isEmpty()) {
-          tasks.get(0).moveToFront();
-          return true;
-        }
-      }
-    } catch (Exception ignored) {
-    }
-    try {
-      Intent intent = new Intent(reactContext, MainActivity.class);
-      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-      reactContext.startActivity(intent);
-      return true;
-    } catch (Exception e) {
-      return false;
-    }
   }
 
   public static void notifyPhoneMusicChanged() {

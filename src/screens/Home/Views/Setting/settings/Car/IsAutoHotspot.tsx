@@ -103,20 +103,6 @@ export default memo(() => {
           {t('car_hotspot_shizuku_status', { status: shizukuStatusText })}
         </Text>
         {
-          shizukuStatus == 'shizuku_not_installed'
-            ? (
-                <View style={styles.btnWrap}>
-                  <Button
-                    style={{ ...styles.btn, backgroundColor: theme['c-primary-background'] }}
-                    onPress={handleInstallShizuku}
-                  >
-                    <Text size={15} color={theme['c-primary-font']}>{t('car_hotspot_shizuku_install_btn')}</Text>
-                  </Button>
-                </View>
-              )
-            : null
-        }
-        {
           shizukuStatus == 'shizuku_not_running'
             ? (
                 <View style={styles.btnWrap}>
@@ -144,6 +130,14 @@ export default memo(() => {
               )
             : null
         }
+        <View style={styles.btnWrap}>
+          <Button
+            style={{ ...styles.btn, backgroundColor: theme['c-primary-background'] }}
+            onPress={handleInstallShizuku}
+          >
+            <Text size={15} color={theme['c-primary-font']}>{t('car_hotspot_shizuku_install_btn')}</Text>
+          </Button>
+        </View>
       </View>
     </View>
   )
