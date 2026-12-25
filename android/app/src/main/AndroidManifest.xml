@@ -18,6 +18,9 @@
     <!-- 自动开启热点：Android 11+ 需申请「修改系统设置」特殊权限 -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 后台播放：声明媒体播放前台服务类型，避免锁屏/切后台后被系统清理播放进程 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -148,6 +151,13 @@
           <action android:name="android.service.notification.NotificationListenerService" />
         </intent-filter>
       </service>
+
+      <!-- 播放器前台服务：补充 mediaPlayback 类型声明，Android 14+ 及部分定制系统据此保障后台锁屏播放 -->
+      <service
+        android:name="com.guichaguri.trackplayer.service.MusicService"
+        android:foregroundServiceType="mediaPlayback"
+        tools:node="merge"
+        tools:targetApi="q" />
 
       <!-- Shizuku 权限与命令执行桥接 -->
       <provider

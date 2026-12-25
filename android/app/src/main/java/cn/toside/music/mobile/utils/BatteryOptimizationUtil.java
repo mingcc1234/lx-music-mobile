@@ -40,23 +40,36 @@ public class BatteryOptimizationUtil {
       return true;
     }
 
+    // 优先直接请求本应用加入电池优化白名单
     @SuppressLint("BatteryLife")
     Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
     intent.setData(Uri.parse("package:" + packageName));
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    if (startSettingsActivity(context, intent)) return true;
 
-    PackageManager pmgr = context.getPackageManager();
-    List<ResolveInfo> resolveInfos = pmgr.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
-    if (resolveInfos.isEmpty()) {
-      Log.w("BatteryOptimizationUtil", "No Activity found to handle ignore battery optimization intent");
-      return false;
-    }
+    // 部分系统/容器不支持直接请求，退化为打开电池优化列表或应用详情页让用户手动设置
+    Intent listIntent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+    listIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    if (startSettingsActivity(context, listIntent)) return true;
 
+    Intent detailIntent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+    detailIntent.setData(Uri.parse("package:" + packageName));
+    detailIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    return startSettingsActivity(context, detailIntent);
+  }
+
+  private static boolean startSettingsActivity(Context context, Intent intent) {
     try {
+      PackageManager pmgr = context.getPackageManager();
+      List<ResolveInfo> resolveInfos = pmgr.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+      if (resolveInfos.isEmpty()) {
+        Log.w("BatteryOptimizationUtil", "No Activity found to handle intent: " + intent.getAction());
+        return false;
+      }
       context.startActivity(intent);
       return true;
     } catch (Exception e) {
-      Log.e("BatteryOptimizationUtil", "Failed to start ignore battery optimization intent", e);
+      Log.e("BatteryOptimizationUtil", "Failed to start settings intent: " + intent.getAction(), e);
       return false;
     }
   }
